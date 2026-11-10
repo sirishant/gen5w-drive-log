@@ -13,18 +13,6 @@ POLL_S=${POLL_S:-5}
 SEG_BYTES=${SEG_BYTES:-20971520}
 TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BTCMService:I BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:W EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V *:S"
 
-# The head unit's Wi-Fi client (Settings > Wi-Fi) shares the chip with the projection hotspot;
-# owners of other cars see wireless CarPlay drop every minute or two with it on (Evergreen's
-# notes). Logged at each log start and on each change, as a HMG-API line in the log itself.
-wifi_note() {
-    _w=$(settings get global wifi_on 2>/dev/null)
-    case $_w in 0|1) ;; *) return 0 ;; esac
-    [ "$_w" = "$WIFI" ] && return 0
-    WIFI=$_w
-    [ "$_w" = 1 ] && _t="on (it shares the chip with the projection hotspot)" || _t=off
-    log -t HMG-API "[drive-log-creta] the head unit's Wi-Fi client is $_t"
-}
-
 toast() {
     am broadcast -a com.hkmc.intent.action.TOAST -e com.hkmc.intent.extra.TOAST_MESSAGE "$1" --ez com.hkmc.intent.extra.TOAST_POPUPSHOWING true >/dev/null 2>&1
 }
@@ -107,12 +95,9 @@ while :; do
     start_logcat "$(seg $S)"
     sync
     toast "Drive log running"
-    WIFI=
-    wifi_note
     while [ -d "$R" ] && kill -0 "$L" 2>/dev/null; do
         sleep "$POLL_S"
         sync
-        wifi_note
         if low "$D" 100; then
             toast "Drive log: the drive is nearly full, logging stopped"
             FULL=$D
