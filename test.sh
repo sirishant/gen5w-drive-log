@@ -7,6 +7,9 @@ mkdir -p "$T/bin" "$T/usb0" "$T/usb1"
 printf '#!/bin/sh\necho "$@" >> %s/logcat.args\necho $$ > %s/logcat.pid\nwhile :; do echo "11-04 09:00:00.000 1 1 I HMG-API : a line of the log"; /bin/sleep 0.05; done\n' "$T" "$T" > "$T/bin/logcat"
 printf '#!/bin/sh\necho "$*" >> %s/toasts\n' "$T" > "$T/bin/am"
 printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
+echo 1 > "$T/wifi"
+printf '#!/bin/sh\ncat %s/wifi\n' "$T" > "$T/bin/settings"
+printf '#!/bin/sh\necho "$*" >> %s/logs\n' "$T" > "$T/bin/log"
 echo 6.3G > "$T/free"
 printf '#!/bin/sh\necho "Filesystem Size Used Free Blksize"\necho "$1 7.5G 1.2G $(cat %s/free) 32768"\n' "$T" > "$T/bin/df"
 # the car's toolbox ls -l: perms owner group size date time name (no link count)
@@ -31,6 +34,11 @@ sleep 1.5
 check "a new file every SEG_BYTES, the old one complete" '[ -s "$T/usb1/creta-drive-logs/log1/logcat-002.txt" ] && [ "$(ls "$T/usb1/creta-drive-logs/log1" | grep -c logcat-)" -ge 2 ]'
 check "one logcat running" '[ "$(pgrep -f "$T/bin/logcat" | wc -l)" = 1 ]'
 check "said so" 'grep -q "Drive log running" "$T/toasts"'
+check "Wi-Fi client on: noted in the log, once" '[ "$(grep -c "Wi-Fi client is on" "$T/logs")" = 1 ]'
+echo 0 > "$T/wifi"
+sleep 0.5
+check "... switched off: noted" 'grep -q "Wi-Fi client is off" "$T/logs" && [ "$(grep -c "Wi-Fi client" "$T/logs")" = 2 ]'
+check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$T/logcat.args"'
 rm -rf "$T/usb1/creta-drive-logs/log1"
 sleep 1
 check "a new start gets a new logcat" '[ "$(grep -c MicomD "$T/logcat.args")" -ge 2 ]'
