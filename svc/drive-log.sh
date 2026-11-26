@@ -20,6 +20,9 @@
 # IGN_EVERY_S in the background), the cluster tags (QUIET_OFF) are left out until the ignition is
 # on again: an overnight charge with the head unit on made 179 MB, 93% of it cluster frames.
 # No answer from the reading counts as on (everything logged).
+# 1.1.1 tags: BTCMService:I back (the car's Bluetooth manager paging absent phones, which held up
+# Android Auto's pairing answer on 26 Nov), dalvikvm:D (GC pauses), Choreographer:I (skipped frames),
+# ActivityManager:I (process starts and deaths), USMService:V (the [SND] FUNC lines) and ccNC's tags.
 # The variables below with a default can be set for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
@@ -36,7 +39,7 @@ DATA_START_MB=${DATA_START_MB:-340}
 IGN_EVERY_S=${IGN_EVERY_S:-30}
 QUIET_AFTER_S=${QUIET_AFTER_S:-120}
 BACKOFF_S=${BACKOFF_S:-60}
-TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:W EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V *:S"
+TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V *:S"
 QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
 
 toast() {

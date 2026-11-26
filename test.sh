@@ -130,7 +130,10 @@ check "a new file every SEG_BYTES" 'wait_for 4 "[ -s \"$T/usb1/creta-drive-logs/
 check "one logcat running" '[ "$(logcats)" = 1 ]'
 check "said so" 'grep -q "Drive log running" "$T/toasts"'
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$T/logcat.args"'
-check "tags of finished investigations gone" '! grep -q "BTCMService\|MicomAudioService\|EngineSound" "$T/logcat.args"'
+check "tags of finished investigations gone" '! grep -q "MicomAudioService\|EngineSound" "$T/logcat.args"'
+check "1.1.1: the Bluetooth manager, GC, frames, process and USM tags" 'grep -q "BTCMService:I" "$T/logcat.args" && grep -q "dalvikvm:D" "$T/logcat.args" && grep -q "Choreographer:I" "$T/logcat.args" && grep -q "ActivityManager:I" "$T/logcat.args" && ! grep -q "ActivityManager:W" "$T/logcat.args" && grep -q "USMService:V" "$T/logcat.args"'
+check "1.1.1: ccNC's tags" '_ok=1; for t in ccncClimate ccncCal ccncBcm ccncUsm ccNCHome ccncSetup ccncVeh ccncEv ccncSplit ccncVol; do grep -q "$t:V" "$T/logcat.args" || _ok=0; done; [ $_ok = 1 ]'
+check "everything else still silent, last" 'grep -q "ccncVol:V \*:S\$" "$T/logcat.args"'
 rm -rf "$T/usb1/creta-drive-logs/log2"
 check "log folder deleted: a new log" 'wait_for 4 "[ -s \"$T/usb1/creta-drive-logs/log2/logcat-001.txt\" ] || [ -s \"$T/usb1/creta-drive-logs/log3/logcat-001.txt\" ]"'
 echo 50M > "$T/free_usb"
@@ -260,7 +263,7 @@ check "ignition on: everything" 'wait_for 3 "[ -f \"$T/logcat.args\" ]" && grep 
 echo 0 > "$T/ign"
 check "ignition off for QUIET_AFTER_S: no cluster tags" 'wait_for 6 "grep -v MicomD \"$T/logcat.args\" | grep -q HMG-API:V" && [ "$(logcats)" = 1 ]'
 last=$(tail -n 1 "$T/logcat.args")
-check "quiet: no cluster tags, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V \*:S"'
+check "quiet: no cluster tags, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V.*BTCMService:I.*ccncVol:V \*:S"'
 check "quiet noted in info.txt and the log" 'grep -q "^quiet from file" "$T/usb1/creta-drive-logs/log1/info.txt" && grep -q "quiet: the ignition is off" "$T/notes"'
 echo 1 > "$T/ign"
 check "ignition on again: everything" 'wait_for 6 "[ \$(grep -c MicomD \"$T/logcat.args\") -ge 2 ]"'

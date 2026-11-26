@@ -1,7 +1,7 @@
 {
   "id": "drive-log-creta",
   "name": "Drive log (Creta)",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "hmgapi": ">=1.0.6",
   "authors": [
     "sirishant"
