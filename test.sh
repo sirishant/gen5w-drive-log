@@ -1,49 +1,274 @@
 #!/bin/sh
-# Off-car test of the logger under mksh, with a stand-in logcat and a folder as the drive.
+# Off-car test of the logger under mksh, with a toolbox-only PATH (no printf, head, tail, sed, awk,
+# wc, stat, md5sum, basename: the head unit's mksh + KitKat toolbox), stand-ins for logcat, df, md5,
+# am, log, getprop and hmgapid, folders as the drives and as the system's storage.
+# Each case runs the service on its own; a must-fail control runs a broken copy (the system's
+# file deleted before its copy is checked) and expects the no-loss check to catch it.
 set -e
 cd "$(dirname "$0")"
-T=$(mktemp -d); trap 'kill $P 2>/dev/null; [ -f "$T/logcat.pid" ] && kill "$(cat "$T/logcat.pid")" 2>/dev/null; rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/usb0" "$T/usb1"
-printf '#!/bin/sh\necho "$@" >> %s/logcat.args\necho $$ > %s/logcat.pid\nwhile :; do echo "11-04 09:00:00.000 1 1 I HMG-API : a line of the log"; /bin/sleep 0.05; done\n' "$T" "$T" > "$T/bin/logcat"
-printf '#!/bin/sh\necho "$*" >> %s/toasts\n' "$T" > "$T/bin/am"
-printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
-echo 6.3G > "$T/free"
-printf '#!/bin/sh\necho "Filesystem Size Used Free Blksize"\necho "$1 7.5G 1.2G $(cat %s/free) 32768"\n' "$T" > "$T/bin/df"
-# the car's toolbox ls -l: perms owner group size date time name (no link count)
-printf '#!/bin/sh\n/bin/ls -l "$2" | while read -r p n o g s r; do echo "$p $o $g $s $r"; done\n' > "$T/bin/ls"
-chmod +x "$T/bin/"*
-S="$T/drive-log.sh"
-while IFS= read -r l; do
-    case "$l" in export\ PATH=*) echo "export PATH=$T/bin:/usr/bin:/bin" ;; *) printf '%s\n' "$l" ;; esac
-done < svc/drive-log.sh > "$S"
-fail=0
-check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
-DRIVES="$T/usb0 $T/usb1" POLL_S=0.2 SEG_BYTES=2000 mksh "$S" &
-P=$!
+command -v mksh >/dev/null || { echo "FAIL  needs mksh"; exit 1; }
+TOP=$(mktemp -d)
+P=
+cleanup() {
+    [ -n "$P" ] && kill $P 2>/dev/null
+    pkill -f "$TOP/" 2>/dev/null || true
+    [ -n "$KEEP" ] && echo "kept $TOP" || rm -rf "$TOP"
+}
+trap cleanup EXIT
+fail=0 n=0
+check() { n=$((n + 1)); if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
+# wait up to $1 seconds for a condition
+wait_for() {
+    _i=0
+    while [ $_i -lt $(($1 * 10)) ]; do
+        eval "$2" && return 0
+        sleep 0.1
+        _i=$((_i + 1))
+    done
+    return 1
+}
+
+# a fresh case: $T with bin/ (toolbox-only), usb0, usb1, data (HMGAPI_DATA)
+setup() {
+    T=$TOP/$1
+    mkdir -p "$T/bin" "$T/usb0" "$T/usb1" "$T/data"
+    # toolbox commands the script uses, from the host; nothing else on PATH
+    # (wrappers, not links: the host's coreutils may be one multicall binary)
+    for c in cat cp mv rm ls mkdir rmdir sleep date grep sync cmp; do
+        echo "#!/bin/sh
+exec $(PATH=/usr/bin:/bin command -v $c) \"\$@\"" > "$T/bin/$c.host"
+    done
+    for c in cat mkdir rmdir sleep date grep sync; do echo "#!/bin/sh
+exec $T/bin/$c.host \"\$@\"" > "$T/bin/$c"; done
+    H="PATH=/usr/bin:/bin"
+    # rm, mv and cp: the toolbox's (cp: CPMODE slow = 0.4 s a file, corrupt = a short copy of logcat-002)
+    printf '#!/bin/sh\nexec %s/bin/rm.host "$@"\n' "$T" > "$T/bin/rm"
+    printf '#!/bin/sh\nexec %s/bin/mv.host "$@"\n' "$T" > "$T/bin/mv"
+    cat > "$T/bin/cp" <<EOF
+#!/bin/sh
+$H
+m=\$(cat "$T/cpmode" 2>/dev/null)
+[ "\$m" = slow ] && sleep 0.4
+case "\$m:\$1" in
+    corrupt:*logcat-002.txt) head -c 100 "\$1" > "\$2"; exit 0 ;;
+esac
+exec cp "\$1" "\$2"
+EOF
+    # toolbox cmp (no -s), only while $T/no_cmp is absent; toolbox md5 while $T/no_md5 is absent
+    printf '#!/bin/sh\n[ -f %s/no_cmp ] && { echo "cmp: not found" >&2; exit 127; }\nexec %s/bin/cmp.host "$@"\n' "$T" "$T" > "$T/bin/cmp"
+    printf '#!/bin/sh\n%s\n[ -f %s/no_md5 ] && { echo "md5: not found" >&2; exit 127; }\nmd5sum "$1"\n' "$H" "$T" > "$T/bin/md5"
+    # the car's toolbox ls -l: perms owner group size date time name (no link count)
+    printf '#!/bin/sh\n%s\nls -l "$2" | while read -r p n o g s r; do echo "$p $o $g $s $r"; done\n' "$H" > "$T/bin/ls"
+    # df: the drives' free space from $T/free_usb, the system's from $T/free_data
+    printf '#!/bin/sh\n%s\necho "Filesystem Size Used Free Blksize"\ncase "$1" in *usb*) f=$(cat %s/free_usb) ;; *) f=$(cat %s/free_data) ;; esac\necho "$1 7.5G 1.2G $f 32768"\n' "$H" "$T" "$T" > "$T/bin/df"
+    echo 6.3G > "$T/free_usb"
+    echo 730.7M > "$T/free_data"
+    printf '#!/bin/sh\n%s\necho "$@" >> %s/logcat.args\necho $$ >> %s/logcat.pids\nwhile :; do echo "11-04 09:00:00.000 1 1 I HMG-API : a line of the log"; echo "11-04 09:00:00.000 1 1 D MicomD  : another line of the log"; sleep 0.02; done\n' "$H" "$T" "$T" > "$T/bin/logcat"
+    printf '#!/bin/sh\necho "$*" >> %s/toasts\n' "$T" > "$T/bin/am"
+    printf '#!/bin/sh\necho "$*" >> %s/notes\n' "$T" > "$T/bin/log"
+    printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
+    # hmgapid vehicle ignition: $T/ign ("0", "1", "hang" or missing: no vehicle service)
+    printf '#!/bin/sh\n%s\ni=$(cat %s/ign 2>/dev/null)\n[ "$i" = hang ] && exec %s/bin/sleep 100\n[ -n "$i" ] || { echo "the vehicle service is not running (yet)"; exit 69; }\necho "ignition $i"\n' "$H" "$T" "$T" > "$T/bin/hmgapid"
+    chmod +x "$T/bin/"*
+    S=$T/drive-log.sh
+    while IFS= read -r l; do
+        case "$l" in export\ PATH=*) echo "export PATH=$T/bin" ;; *) printf '%s\n' "$l" ;; esac
+    done < svc/drive-log.sh > "$S"
+}
+
+# start the service ($S) with test timings; extra VAR=value arguments go first
+run() {
+    env HMGAPI_DATA="$T/data" DRIVES="$T/usb0 $T/usb1" POLL_S=0.2 SEG_BYTES=2000 DATA_SEG_BYTES=3000 DATA_CAP=100000 \
+        IGN_EVERY_S=1 QUIET_AFTER_S=1 BACKOFF_S=1 "$@" mksh "$S" > "$T/svc.log" 2>&1 &
+    P=$!
+}
+stop() { kill $P 2>/dev/null; wait $P 2>/dev/null || true; pkill -f "$T/bin/" 2>/dev/null || true; P=; }
+alive() { kill -0 $P 2>/dev/null; }
+logcats() { n=0; for p in $(cat "$T/logcat.pids" 2>/dev/null); do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done; echo $n; }
+pending_bytes() { t=0; for f in "$T"/data/pending/b*/logcat-*.txt; do [ -f "$f" ] && t=$((t + $(stat -c %s "$f"))); done; echo $t; }
+# a log from an earlier start on the system: 3 files of known bytes, a copy kept in $T/orig
+seed() {
+    mkdir -p "$T/data/pending/$1" "$T/orig/$1"
+    echo "date then uptime 1 1" > "$T/data/pending/$1/info.txt"
+    echo "oldboot-$1" > "$T/data/pending/$1/id"
+    for s in 001 002 003; do
+        i=0; while [ $i -lt 40 ]; do echo "$1 $s line $i of an earlier start's log"; i=$((i + 1)); done > "$T/data/pending/$1/logcat-$s.txt"
+        cp "$T/data/pending/$1/logcat-$s.txt" "$T/orig/$1/"
+    done
+}
+# no loss: each seeded file is on the system unchanged, or on a drive (or a pulled one) unchanged
+no_loss() {
+    for o in "$T"/orig/*/logcat-*.txt; do
+        b=${o#$T/orig/}; f=${b##*/}; k=${b%%/*}
+        if cmp -s "$o" "$T/data/pending/$k/$f"; then continue; fi
+        found=
+        for d in "$T"/usb1/creta-drive-logs/log* "$T"/pulled/log*; do
+            [ -f "$d/$f" ] && grep -q "^id oldboot-$k\$" "$d/FROM-SYSTEM.txt" 2>/dev/null && cmp -s "$o" "$d/$f" && found=1
+        done
+        [ -n "$found" ] || { echo "      lost: $b"; return 1; }
+    done
+}
+
+# --- the shell the unit has ---
+setup shell
+MKSH=$(command -v mksh)
+check "toolbox-only PATH: no printf, head, tail, sed, awk, wc, stat, md5sum, basename" \
+    '! PATH=$T/bin "$MKSH" -c "command -v printf || command -v head || command -v tail || command -v sed || command -v awk || command -v wc || command -v stat || command -v md5sum || command -v basename" >/dev/null'
+check "the script calls no command the unit lacks" '! grep -n -E "(^|[|;&({]|\\\$\\()[[:space:]]*(printf|head|tail|sed|awk|wc|stat|md5sum|basename|expr|tr|cut|find|xargs)([[:space:]]|$)|mv -f" svc/drive-log.sh'
+
+# --- a drive with the folder: as before ---
+setup drive
+run
 sleep 0.6
-check "no folder: nothing written" '[ -z "$(ls "$T/usb0")" ] && [ -z "$(ls "$T/usb1")" ] && [ ! -f "$T/logcat.args" ]'
+check "no folder on any drive: nothing on the drives" '[ -z "$(ls "$T/usb0")" ] && [ -z "$(ls "$T/usb1")" ]'
+check "no folder: logging on the system instead" 'wait_for 3 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
 mkdir "$T/usb1/creta-drive-logs"
-sleep 0.8
-check "folder: first log" '[ -f "$T/usb1/creta-drive-logs/log1/info.txt" ]'
+check "folder: a log on the drive" 'wait_for 3 "[ -s \"$T/usb1/creta-drive-logs/log2/logcat-001.txt\" ]"'
 check "drive without the folder untouched" '[ -z "$(ls "$T/usb0")" ]'
-check "logcat to its own numbered files, no logcat rotation" '! grep -q -- "-f\|-r \|-n " "$T/logcat.args" && grep -q "MicomD:D" "$T/logcat.args" && grep -q "\*:S" "$T/logcat.args" && [ -s "$T/usb1/creta-drive-logs/log1/logcat-001.txt" ]'
-sleep 1.5
-check "a new file every SEG_BYTES, the old one complete" '[ -s "$T/usb1/creta-drive-logs/log1/logcat-002.txt" ] && [ "$(ls "$T/usb1/creta-drive-logs/log1" | grep -c logcat-)" -ge 2 ]'
-check "one logcat running" '[ "$(pgrep -f "$T/bin/logcat" | wc -l)" = 1 ]'
+check "logcat to its own numbered files, no logcat rotation" '! grep -q -- "-f\|-r \|-n " "$T/logcat.args" && grep -q "MicomD:D" "$T/logcat.args" && grep -q "\*:S" "$T/logcat.args"'
+check "a new file every SEG_BYTES" 'wait_for 4 "[ -s \"$T/usb1/creta-drive-logs/log2/logcat-002.txt\" ]"'
+check "one logcat running" '[ "$(logcats)" = 1 ]'
 check "said so" 'grep -q "Drive log running" "$T/toasts"'
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$T/logcat.args"'
-rm -rf "$T/usb1/creta-drive-logs/log1"
+check "tags of finished investigations gone" '! grep -q "BTCMService\|MicomAudioService\|EngineSound" "$T/logcat.args"'
+rm -rf "$T/usb1/creta-drive-logs/log2"
+check "log folder deleted: a new log" 'wait_for 4 "[ -s \"$T/usb1/creta-drive-logs/log2/logcat-001.txt\" ] || [ -s \"$T/usb1/creta-drive-logs/log3/logcat-001.txt\" ]"'
+echo 50M > "$T/free_usb"
+check "drive nearly full: the drive log stops and says so" 'wait_for 3 "grep -q \"nearly full, logging on the system\" \"$T/toasts\""'
+nlogs=$(ls "$T/usb1/creta-drive-logs" | grep -c log)
+check "drive nearly full: logging on the system" 'wait_for 3 "[ -d \"$T/data/pending/b0002\" ] || [ -d \"$T/data/pending/b0001\" ]" && wait_for 3 "[ \$(logcats) = 1 ]"'
 sleep 1
-check "a new start gets a new logcat" '[ "$(grep -c MicomD "$T/logcat.args")" -ge 2 ]'
-echo 50M > "$T/free"
-sleep 1
-check "nearly full: the running log stops" 'grep -q "logging stopped" "$T/toasts"'
-n=$(ls "$T/usb1/creta-drive-logs" | wc -l)
-sleep 1
-check "nearly full: no new log" '[ "$(ls "$T/usb1/creta-drive-logs" | wc -l)" = "$n" ]'
-echo 6.3G > "$T/free"
-rm -rf "$T/usb1/creta-drive-logs"
-OLD=$(cat "$T/logcat.pid")
-sleep 1
-check "drive gone: logcat stopped" '! kill -0 "$OLD" 2>/dev/null'
+check "drive nearly full: no new log on it" '[ "$(ls "$T/usb1/creta-drive-logs" | grep -c log)" = "$nlogs" ]'
+check "service still running" 'alive'
+stop
+
+# --- no drive: the system's log stays under its cap ---
+setup cap
+run DATA_CAP=12000
+sleep 4
+check "no drive: nothing on the drives" '[ -z "$(ls "$T/usb0")" ] && [ -z "$(ls "$T/usb1")" ]'
+check "no drive: files on the system" '[ "$(ls "$T/data/pending/b0001" | grep -c logcat-)" -ge 2 ]'
+check "the system's log under its cap (12000 + one poll)" '[ "$(pending_bytes)" -le 16000 ]'
+check "oldest file deleted first" '[ ! -f "$T/data/pending/b0001/logcat-001.txt" ] && grep -q "cap: deleted b0001/logcat-001.txt" "$T/data/pending/b0001/info.txt"'
+check "one logcat running" '[ "$(logcats)" = 1 ]'
+check "the system's folder is root-only" '[ "$(stat -c %a "$T/data/pending/b0001")" = 700 ]'
+stop
+
+# --- a drive comes: the system's logs move, checked, then deleted (md5) ---
+setup plug
+seed b0001
+run
+check "no drive: a new log on the system next to the earlier one" 'wait_for 3 "[ -s \"$T/data/pending/b0002/logcat-001.txt\" ]"'
+mkdir "$T/usb1/creta-drive-logs"
+check "plug: the system's logs moved (log1 earlier start, log2 this one), live log3" 'wait_for 5 "[ ! -d \"$T/data/pending/b0001\" ] && [ ! -d \"$T/data/pending/b0002\" ]" && [ -s "$T/usb1/creta-drive-logs/log3/logcat-001.txt" ]'
+check "plug: the earlier start's files on the drive, the same bytes" 'no_loss'
+check "plug: marked as from the system, each file checked by md5" 'grep -q "^Written on the head unit" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt" && [ "$(grep -c "md5" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt")" = 3 ] && grep -q "^complete" "$T/usb1/creta-drive-logs/log2/FROM-SYSTEM.txt"'
+check "plug: info.txt says log N from the system" 'grep -q "^log 1 from the system" "$T/usb1/creta-drive-logs/log1/info.txt" && grep -q "^log 2 from the system" "$T/usb1/creta-drive-logs/log2/info.txt"'
+check "plug: the system is clean" '[ -z "$(ls "$T/data/pending")" ]'
+check "plug: said so" 'grep -q "2 log(s) moved from the system" "$T/toasts"'
+check "plug: one logcat, on the drive" '[ "$(logcats)" = 1 ]'
+stop
+
+# --- the same without md5: byte compare ---
+setup cmp
+touch "$T/no_md5"
+seed b0001
+mkdir "$T/usb1/creta-drive-logs"
+run
+check "no md5: moved, checked byte for byte" 'wait_for 5 "[ ! -d \"$T/data/pending/b0001\" ]" && [ "$(grep -c "byte for byte" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt")" = 3 ] && no_loss'
+stop
+
+# --- no md5 and no cmp: nothing can be checked, so nothing is deleted ---
+setup nocheck
+touch "$T/no_md5" "$T/no_cmp"
+seed b0001
+mkdir "$T/usb1/creta-drive-logs"
+run
+check "no way to check: the system keeps its files" 'wait_for 4 "[ \"\$(grep -c \"NOT moved\" \"$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt\" 2>/dev/null)\" = 3 ]" && [ -f "$T/data/pending/b0001/logcat-001.txt" ] && no_loss && ! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
+stop
+
+# --- a bad copy: kept on the system; and the must-fail control ---
+setup corrupt
+echo corrupt > "$T/cpmode"
+seed b0001
+mkdir "$T/usb1/creta-drive-logs"
+run
+check "bad copy: the others moved, the bad one kept on the system" 'wait_for 5 "grep -q \"NOT moved logcat-002\" \"$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt\" 2>/dev/null" && [ ! -f "$T/data/pending/b0001/logcat-001.txt" ] && [ -f "$T/data/pending/b0001/logcat-002.txt" ] && no_loss'
+check "bad copy: no 'moved' toast" '! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
+stop
+setup control
+echo corrupt > "$T/cpmode"
+seed b0001
+mkdir "$T/usb1/creta-drive-logs"
+# the broken copy: the system's file deleted right after cp, before the check
+grep -q '^                cp "$_mf" "$_mt" 2>/dev/null$' "$S" || { echo "FAIL  control: the cp line moved"; fail=1; }
+while IFS= read -r l; do
+    case "$l" in '                cp "$_mf" "$_mt" 2>/dev/null') printf '%s\n' "$l" '                rm "$_mf"' ;; *) printf '%s\n' "$l" ;; esac
+done < "$S" > "$S.mut" && mv "$S.mut" "$S"
+run
+wait_for 5 "grep -q 'NOT moved logcat-002' '$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt' 2>/dev/null" || true
+check "must-fail control: deleting before the check loses a file, and the no-loss check sees it" '! no_loss >/dev/null'
+stop
+
+# --- the drive pulled mid-log, and mid-move ---
+setup pull
+mkdir "$T/usb1/creta-drive-logs"
+run
+check "drive log running" 'wait_for 3 "[ -s \"$T/usb1/creta-drive-logs/log1/logcat-001.txt\" ]"'
+mv "$T/usb1/creta-drive-logs" "$T/pulled"
+check "pulled mid-log: logging on the system" 'wait_for 4 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
+check "pulled mid-log: one logcat, service running" 'wait_for 3 "[ \$(logcats) = 1 ]" && alive'
+check "pulled mid-log: said so in the log" 'grep -q "the drive went away" "$T/notes"'
+stop
+setup pullmove
+echo slow > "$T/cpmode"
+seed b0001
+seed b0002
+run
+sleep 0.5
+mkdir "$T/usb1/creta-drive-logs"
+wait_for 4 "grep -q '^moved' '$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt' 2>/dev/null" || true
+mv "$T/usb1/creta-drive-logs" "$T/pulled"
+check "pulled mid-move: nothing lost" 'sleep 1; no_loss'
+check "pulled mid-move: some moved, the rest still on the system" '[ -f "$T/pulled/log1/logcat-001.txt" ] && [ -d "$T/data/pending/b0002" ]'
+check "pulled mid-move: logging on the system, one logcat" 'wait_for 4 "[ \$(logcats) = 1 ]" && [ -n "$(ls "$T/data/pending" | grep -v "^b000[12]$")" ] && alive'
+mv "$T/pulled" "$T/usb1/creta-drive-logs"
+rm -rf "$T/pulled"
+check "plugged again: the move carries on into the same folders" 'wait_for 10 "[ -z \"\$(ls $T/data/pending)\" ]" && no_loss && [ "$(grep -l "^id oldboot-b0001" "$T"/usb1/creta-drive-logs/log*/FROM-SYSTEM.txt | wc -l)" = 1 ]'
+stop
+
+# --- the system low on space ---
+setup low
+echo 250M > "$T/free_data"
+run
+sleep 1.5
+check "system low, no drive: nothing written, said so once" '[ -z "$(ls "$T/data/pending" 2>/dev/null)" ] && [ ! -f "$T/logcat.args" ] && [ "$(grep -c "not logging" "$T/notes")" = 1 ] && alive'
+echo 730.7M > "$T/free_data"
+check "room again: logging on the system" 'wait_for 3 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
+echo 290M > "$T/free_data"
+check "low while logging: stops" 'wait_for 3 "[ \$(logcats) = 0 ]" && grep -q "logging stopped" "$T/notes" && alive'
+mkdir "$T/usb1/creta-drive-logs"
+check "low system, drive comes: logs on the drive, the system's log moved" 'wait_for 5 "[ -z \"\$(ls $T/data/pending)\" ]" && [ -s "$T/usb1/creta-drive-logs/log2/logcat-001.txt" ]'
+stop
+
+# --- quiet with the ignition off ---
+setup quiet
+mkdir "$T/usb1/creta-drive-logs"
+echo 1 > "$T/ign"
+run
+check "ignition on: everything" 'wait_for 3 "[ -f \"$T/logcat.args\" ]" && grep -q MicomD:D "$T/logcat.args"'
+echo 0 > "$T/ign"
+check "ignition off for QUIET_AFTER_S: no cluster tags" 'wait_for 6 "grep -v MicomD \"$T/logcat.args\" | grep -q HMG-API:V" && [ "$(logcats)" = 1 ]'
+last=$(tail -n 1 "$T/logcat.args")
+check "quiet: no cluster tags, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V \*:S"'
+check "quiet noted in info.txt and the log" 'grep -q "^quiet from file" "$T/usb1/creta-drive-logs/log1/info.txt" && grep -q "quiet: the ignition is off" "$T/notes"'
+echo 1 > "$T/ign"
+check "ignition on again: everything" 'wait_for 6 "[ \$(grep -c MicomD \"$T/logcat.args\") -ge 2 ]"'
+echo hang > "$T/ign"
+sleep 3
+check "no answer from the reading: still logging everything, one logcat" '[ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
+rm -f "$T/ign"
+stop
+
+echo "$n checks"
 [ $fail = 0 ]
