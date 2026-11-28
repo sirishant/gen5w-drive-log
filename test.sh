@@ -168,7 +168,7 @@ check "plug: the system's logs moved (log1 earlier start, log2 this one), live l
 check "plug: the earlier start's files on the drive, the same bytes" 'no_loss'
 check "plug: marked as from the system, each file checked by md5" 'grep -q "^Written on the head unit" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt" && [ "$(grep -c "md5" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt")" = 3 ] && grep -q "^complete" "$T/usb1/creta-drive-logs/log2/FROM-SYSTEM.txt"'
 check "plug: info.txt says log N from the system" 'grep -q "^log 1 from the system" "$T/usb1/creta-drive-logs/log1/info.txt" && grep -q "^log 2 from the system" "$T/usb1/creta-drive-logs/log2/info.txt"'
-V_MOD=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$(dirname "$0")/mod.json")
+V_MOD=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mod.json)
 check "info.txt and FROM-SYSTEM.txt name this version (mod.json)" 'grep -q "drive-log-creta $V_MOD" "$T/usb1/creta-drive-logs/log3/info.txt" && grep -q "drive-log-creta $V_MOD" "$T/usb1/creta-drive-logs/log1/FROM-SYSTEM.txt"'
 check "plug: the system is clean" '[ -z "$(ls "$T/data/pending")" ]'
 check "plug: said so" 'grep -q "2 log(s) moved from the system" "$T/toasts"'
