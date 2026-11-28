@@ -39,7 +39,10 @@ DATA_START_MB=${DATA_START_MB:-340}
 IGN_EVERY_S=${IGN_EVERY_S:-30}
 QUIET_AFTER_S=${QUIET_AFTER_S:-120}
 BACKOFF_S=${BACKOFF_S:-60}
-TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V *:S"
+TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I *:S"
+# 1.1.2 tags: ccNC 2.0.3 (smart control, seats, keys, start-up profile screen, uninstall cleanup), the start-up
+# screen itself (ConsentScreen), EQ Engine (is EQ on CarPlay active?) and Engine Sound underruns (EngineSound.audio).
+DL_VERSION=1.1.2
 QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
 
 toast() {
@@ -292,7 +295,7 @@ reserve() {
             _n=1
             while [ -d "$DRV/log$_n" ]; do _n=$((_n + 1)); done
             mkdir "$DRV/log$_n" || return 0
-            if ! { echo "id $_id"; echo "Written on the head unit's own storage while no drive was in; moved here by drive-log-creta 1.1.0, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
+            if ! { echo "id $_id"; echo "Written on the head unit's own storage while no drive was in; moved here by drive-log-creta $DL_VERSION, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
                 return 0
             fi
             echo "$_n" > "$_p/dest" || return 0
@@ -364,7 +367,7 @@ session() {
         N=1
         while [ -d "$DRV/log$N" ]; do N=$((N + 1)); done
         R=$DRV/log$N MAX=$SEG_BYTES
-        if ! mkdir -p "$R" || ! { echo "log $N date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta 1.1.0"; } > "$R/info.txt"; then
+        if ! mkdir -p "$R" || ! { echo "log $N date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta $DL_VERSION"; } > "$R/info.txt"; then
             note "the drive refused a write: logging on the system until it's plugged in again"
             BAD=$DRV
             return
@@ -380,7 +383,7 @@ session() {
         done
         K=$((K + 1))
         R=$PD/b$(pad4 $K) MAX=$DATA_SEG_BYTES
-        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta 1.1.0, on the system: no drive with a $FOLDER folder (or it was nearly full)"; } > "$R/info.txt"; then
+        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta $DL_VERSION, on the system: no drive with a $FOLDER folder (or it was nearly full)"; } > "$R/info.txt"; then
             note "can't write to $R: not logging"
             sleep "$BACKOFF_S"
             return
