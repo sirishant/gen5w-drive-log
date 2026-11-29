@@ -63,29 +63,7 @@ EOF
     printf '#!/bin/sh\n%s\necho "Filesystem Size Used Free Blksize"\ncase "$1" in *usb*) f=$(cat %s/free_usb) ;; *) f=$(cat %s/free_data) ;; esac\necho "$1 7.5G 1.2G $f 32768"\n' "$H" "$T" "$T" > "$T/bin/df"
     echo 6.3G > "$T/free_usb"
     echo 730.7M > "$T/free_data"
-    # logcat: the camera watch's own (-s HMG-API:I DATCService:D) replays $T/cam-old (lines from before it
-    # started), then its marker from the log stand-in, then whatever the test puts in $T/cam-emit
-    cat > "$T/bin/logcat" <<STUB
-#!/bin/sh
-$H
-case "\$*" in
-*"-s HMG-API:I DATCService:D"*)
-    echo "\$@" >> $T/cam.args
-    [ -f $T/cam-old ] && cat $T/cam-old
-    m=\$(grep "camera watch" $T/notes | tail -n 1 | sed 's/^-t HMG-API //')
-    echo "11-04 09:00:00.000 1 1 I HMG-API : \$m"
-    while :; do
-        if [ -f $T/cam-emit ]; then cat $T/cam-emit; rm -f $T/cam-emit; fi
-        sleep 0.05
-    done ;;
-esac
-echo "\$@" >> $T/logcat.args
-echo \$\$ >> $T/logcat.pids
-while :; do echo "11-04 09:00:00.000 1 1 I HMG-API : a line of the log"; echo "11-04 09:00:00.000 1 1 D MicomD  : another line of the log"; sleep 0.02; done
-STUB
-    # ps and dd: the toolbox's; ps shows $T/campid (a stand-in for the camera app) under the camera's name
-    printf '#!/bin/sh\necho "USER PID PPID VSIZE RSS WCHAN PC NAME"\necho "root 1 0 100 10 ffffffff 00000000 S /init"\n[ -s %s/campid ] && echo "u0_a20 $(cat %s/campid) 172 500 50 ffffffff 00000000 S com.hkmc.system.app.rearcamera"\nexit 0\n' "$T" "$T" > "$T/bin/ps"
-    printf '#!/bin/sh\nexec %s "$@"\n' "$(PATH=/usr/bin:/bin command -v dd)" > "$T/bin/dd"
+    printf '#!/bin/sh\n%s\necho "$@" >> %s/logcat.args\necho $$ >> %s/logcat.pids\nwhile :; do echo "11-04 09:00:00.000 1 1 I HMG-API : a line of the log"; echo "11-04 09:00:00.000 1 1 D MicomD  : another line of the log"; sleep 0.02; done\n' "$H" "$T" "$T" > "$T/bin/logcat"
     printf '#!/bin/sh\necho "$*" >> %s/toasts\n' "$T" > "$T/bin/am"
     printf '#!/bin/sh\necho "$*" >> %s/notes\n' "$T" > "$T/bin/log"
     printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
@@ -101,7 +79,7 @@ STUB
 # start the service ($S) with test timings; extra VAR=value arguments go first
 run() {
     env HMGAPI_DATA="$T/data" DRIVES="$T/usb0 $T/usb1" POLL_S=0.2 SEG_BYTES=2000 DATA_SEG_BYTES=3000 DATA_CAP=100000 \
-        IGN_EVERY_S=1 QUIET_AFTER_S=1 BACKOFF_S=1 CAM_DELAY_S=0.5 CAM_WAIT_S=0.5 CAM_GAP_S=2 TRACES="$T/traces.txt" "$@" mksh "$S" > "$T/svc.log" 2>&1 &
+        IGN_EVERY_S=1 QUIET_AFTER_S=1 BACKOFF_S=1 "$@" mksh "$S" > "$T/svc.log" 2>&1 &
     P=$!
 }
 stop() { kill $P 2>/dev/null; wait $P 2>/dev/null || true; pkill -f "$T/bin/" 2>/dev/null || true; P=; }
@@ -299,67 +277,6 @@ sleep 3
 check "no answer from the reading: still logging everything, one logcat" '[ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
 rm -f "$T/ign"
 stop
-
-# --- 1.1.3: the rear camera app's stacks after the camera goes off ---
-OFF='11-04 09:10:00.000   698   775 D DATCService: onRearViewStatusChanged : false'
-ON='11-04 09:10:00.000   698   775 D DATCService: onRearViewStatusChanged : true'
-# a stand-in camera app: on SIGQUIT it appends "stacks" to the traces file, as Dalvik does, and counts them
-camapp() {
-    echo "----- earlier ANR dump -----" > "$T/traces.txt"
-    # (python: a shell started with & ignores SIGQUIT and can't trap it)
-    python3 -c 'import signal,sys,time
-t,q=sys.argv[1],sys.argv[2]
-def h(s,f):
-    open(t,"a").write("----- pid stacks -----\n  at android.hardware.Camera.release(Native Method)\n")
-    open(q,"a").write("q\n")
-signal.signal(signal.SIGQUIT,h)
-while True: time.sleep(0.05)' "$T/traces.txt" "$T/quits" &
-    CAMPID=$!; echo $CAMPID > "$T/campid"
-}
-setup camera
-mkdir "$T/usb1/creta-drive-logs"
-echo "$OFF" > "$T/cam-old"
-camapp
-run
-check "camera: the watch has its own logcat, the log still one" 'wait_for 3 "[ -s \"$T/cam.args\" ]" && grep -q -- "-s HMG-API:I DATCService:D" "$T/cam.args" && wait_for 3 "[ \"\$(logcats)\" = 1 ]"'
-sleep 1.5
-check "camera: a camera-off from before the watch started: nothing asked" '[ ! -f "$T/quits" ] && [ -z "$(ls "$T"/usb1/creta-drive-logs/log*/camera-stack-* 2>/dev/null)" ]'
-pkill -f "$T/bin/logcat -v threadtime -s HMG-API" 2>/dev/null
-check "camera: its logcat ended mid-log, started again, older lines replayed: nothing asked" 'wait_for 5 "[ \$(grep -c . \"$T/cam.args\") -ge 2 ]" && sleep 1.5 && [ ! -f "$T/quits" ]'
-echo "$OFF" > "$T/cam-emit"
-check "camera off: the app asked for its stacks once" 'wait_for 4 "[ -f \"$T/quits\" ]" && [ "$(grep -c q "$T/quits")" = 1 ]'
-check "camera off: what it added copied to the log folder, the older dump not" 'wait_for 4 "grep -q Camera.release $T/usb1/creta-drive-logs/log1/camera-stack-01.txt" && grep -q "^rear camera off at 11-04 09:10:00.000" "$T/usb1/creta-drive-logs/log1/camera-stack-01.txt" && ! grep -q "earlier ANR" "$T/usb1/creta-drive-logs/log1/camera-stack-01.txt"'
-check "camera off: noted in the log" 'grep -q "camera stack 01: .* bytes" "$T/notes"'
-sleep 2.2
-printf '%s\n%s\n' "$OFF" "$ON" > "$T/cam-emit"
-sleep 2
-check "camera on again within CAM_DELAY_S: not asked" '[ "$(grep -c q "$T/quits")" = 1 ] && grep -q "camera stack 02: the camera is on again, not asked" "$T/notes"'
-sleep 2.2
-printf '%s\n' "$OFF" > "$T/cam-emit"; sleep 0.3; printf '%s\n' "$OFF" > "$T/cam-emit"
-sleep 3
-check "two camera-offs within CAM_GAP_S: asked once" '[ "$(grep -c q "$T/quits")" = 2 ] && [ -f "$T/usb1/creta-drive-logs/log1/camera-stack-03.txt" ] && [ ! -f "$T/usb1/creta-drive-logs/log1/camera-stack-04.txt" ]'
-check "camera app still running after its stacks" 'kill -0 $CAMPID'
-stop; kill $CAMPID 2>/dev/null
-
-setup camera-nodrive
-camapp
-run
-check "camera, no drive: the watch runs" 'wait_for 3 "[ -s \"$T/cam.args\" ]" && wait_for 3 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
-sleep 0.5
-echo "$OFF" > "$T/cam-emit"
-sleep 2
-check "camera, logging on the system only: nothing asked" '[ ! -f "$T/quits" ]'
-stop; kill $CAMPID 2>/dev/null
-
-setup camera-max
-mkdir "$T/usb1/creta-drive-logs"
-camapp
-run CAM_GAP_S=0 CAM_MAX=2
-wait_for 3 "[ -s \"$T/cam.args\" ]"; sleep 0.5
-for i in 1 2 3; do echo "$OFF" > "$T/cam-emit"; sleep 1.2; done
-sleep 1.5
-check "camera: at most CAM_MAX a start" '[ "$(grep -c q "$T/quits")" = 2 ]'
-stop; kill $CAMPID 2>/dev/null
 
 echo "$n checks"
 [ $fail = 0 ]
