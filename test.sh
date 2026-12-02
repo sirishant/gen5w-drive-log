@@ -89,8 +89,8 @@ STUB
     printf '#!/bin/sh\necho "$*" >> %s/toasts\n' "$T" > "$T/bin/am"
     printf '#!/bin/sh\necho "$*" >> %s/notes\n' "$T" > "$T/bin/log"
     printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
-    # hmgapid vehicle ignition: $T/ign ("0", "1", "hang" or missing: no vehicle service)
-    printf '#!/bin/sh\n%s\ni=$(cat %s/ign 2>/dev/null)\n[ "$i" = hang ] && exec %s/bin/sleep 100\n[ -n "$i" ] || { echo "the vehicle service is not running (yet)"; exit 69; }\necho "ignition $i"\n' "$H" "$T" "$T" > "$T/bin/hmgapid"
+    # hmgapid vehicle ignition: $T/ign, vehicle gear.park: $T/gear ("0", "1", "hang" or missing: no vehicle service)
+    printf '#!/bin/sh\n%s\nf=ign; [ "$2" = gear.park ] && f=gear\ni=$(cat %s/$f 2>/dev/null)\n[ "$i" = hang ] && exec %s/bin/sleep 100\n[ -n "$i" ] || { echo "the vehicle service is not running (yet)"; exit 69; }\necho "$2 $i"\n' "$H" "$T" "$T" > "$T/bin/hmgapid"
     chmod +x "$T/bin/"*
     S=$T/drive-log.sh
     while IFS= read -r l; do
@@ -298,6 +298,28 @@ echo hang > "$T/ign"
 sleep 3
 check "no answer from the reading: still logging everything, one logcat" '[ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
 rm -f "$T/ign"
+stop
+
+# --- 1.1.4: the gear.park reading, noted at a log's start and when it changes ---
+setup gear
+mkdir "$T/usb1/creta-drive-logs"
+echo 1 > "$T/ign"
+gn() { grep -c "drive-log-creta\] gear.park$1\$" "$T/notes" 2>/dev/null || true; }
+check "every reading the script asks hmgapid for is declared in mod.json" '(for r in $(grep -o "hmgapid vehicle [a-z0-9._]*" svc/drive-log.sh | while read -r a b c; do echo "$c"; done); do grep -q "\"$r\"" mod.json || { echo "      undeclared: $r"; exit 1; }; done)'
+run GEAR_EVERY_S=1
+check "gear: no vehicle service yet: noted as no reading" 'wait_for 4 "[ \$(gn \": no reading (the vehicle service is not running (yet))\") = 1 ]"'
+echo 1 > "$T/gear"
+check "gear: in P: noted once" 'wait_for 4 "[ \$(gn \" 1\") = 1 ]" && sleep 1.5 && [ "$(gn " 1")" = 1 ]'
+echo 0 > "$T/gear"
+check "gear: out of P: noted" 'wait_for 4 "[ \$(gn \" 0\") = 1 ]"'
+echo - > "$T/gear"
+check "gear: the car didn't answer: noted as -" 'wait_for 4 "[ \$(gn \" -\") = 1 ]"'
+echo hang > "$T/gear"
+check "gear: no answer from hmgapid: noted, ignition still read, one logcat, logging everything" 'wait_for 6 "[ \$(gn \": no answer\") = 1 ]" && [ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
+echo 1 > "$T/gear"
+check "gear: back in P after no answer: noted again" 'wait_for 4 "[ \$(gn \" 1\") = 2 ]"'
+kill $(cat "$T/logcat.pids") 2>/dev/null || true
+check "gear: a new log (logcat started again): the reading noted again" 'wait_for 6 "[ \$(gn \" 1\") = 3 ]"'
 stop
 
 # --- 1.1.3: the rear camera app's stacks after the camera goes off ---
