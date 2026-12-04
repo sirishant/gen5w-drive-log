@@ -16,7 +16,7 @@
 # - A drive pulled mid-log: the log carries on on the system, in a new pending folder.
 # The log goes to logcat-001.txt, -002 ... a new file every SEG_BYTES (20 MB) on a drive; nothing is
 # dropped there (the car's logcat caps its own -r/-n rotation at 1 MB x 10).
-# Quiet: with the ignition off for QUIET_AFTER_S (2 min; HMG-API's ignition reading, asked every
+# Quiet: with the car not READY for QUIET_AFTER_S (2 min; HMG-API's hv.ready reading, asked every
 # IGN_EVERY_S in the background), the cluster tags (QUIET_OFF) are left out until the ignition is
 # on again: an overnight charge with the head unit on made 179 MB, 93% of it cluster frames.
 # No answer from the reading counts as on (everything logged).
@@ -43,13 +43,15 @@ IGN_EVERY_S=${IGN_EVERY_S:-30}
 QUIET_AFTER_S=${QUIET_AFTER_S:-120}
 GEAR_EVERY_S=${GEAR_EVERY_S:-5}
 BACKOFF_S=${BACKOFF_S:-60}
-TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I *:S"
+TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V ChargeLearn:V RoadLearn:V EvLogUsb:I EvPrecond:V BatteryWatchdog:V ButtonMapper:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I *:S"
 # 1.1.2 tags: ccNC 2.0.3 (smart control, seats, keys, start-up profile screen, uninstall cleanup), the start-up
 # screen itself (ConsentScreen), EQ Engine (is EQ on CarPlay active?) and Engine Sound underruns (EngineSound.audio).
 # 1.1.3 tags: the rear camera's own lines (AvmMode: "CameraClosing Time", "load releaseDisplay in N ms"; its JNI, HAL and
 # the video decoder), SplitScreen and ModeManagerService at info and up (debug is ~55,000 lines an hour), MicomAudioService
 # at info: the camera app's main thread stalls 1 to 11 s after the camera goes off with Android Auto on screen (29 Nov).
-DL_VERSION=1.1.4
+# 1.1.5 tags: upstream EV routing's learning and USB log (ChargeLearn, RoadLearn, EvLogUsb, EvPrecond), Battery
+# Watchdog and Button Mapper. Upstream Wireless logs as HMG-API.
+DL_VERSION=1.1.5
 QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
 # 1.1.3, the rear camera's stacks: see cam_watch
 CAM_PKG=com.hkmc.system.app.rearcamera
@@ -223,8 +225,10 @@ usable_drive() {
     return 0
 }
 
-# the ignition, asked in the background (never holds up the log): WANT 1 once it has read off
-# for QUIET_AFTER_S, 0 on anything else (on, no answer, no vehicle service)
+# the car's READY state (hv.ready: upstream HMG-API has no ignition reading), asked in the background
+# (never holds up the log): WANT 1 once it has read 0 for QUIET_AFTER_S, 0 on anything else (ready,
+# another value, no answer, no vehicle service). Each new value is noted (its values on the Creta
+# haven't been seen yet: only 0 counts as off).
 ignition() {
     tick
     [ "$UP" -ge "${IGN_NEXT:-0}" ] || return 0
@@ -236,11 +240,15 @@ ignition() {
     fi
     _n= _v=
     [ -n "$IP" ] && { read -r _n _v < "$W/ignition"; } 2>/dev/null
+    if [ -n "$IP" ] && [ "$_n $_v" != "$READY" ]; then
+        READY="$_n $_v"
+        note "hv.ready: ${_v:-no reading ($_n)}"
+    fi
     case "$_n $_v" in
-        "ignition 0") [ -n "$OFF_AT" ] || OFF_AT=$UP ;;
+        "hv.ready 0") [ -n "$OFF_AT" ] || OFF_AT=$UP ;;
         *) OFF_AT= ;;
     esac
-    hmgapid vehicle ignition > "$W/ignition" 2>/dev/null &
+    hmgapid vehicle hv.ready > "$W/ignition" 2>/dev/null &
     IP=$!
     if [ -n "$OFF_AT" ] && [ $((UP - OFF_AT)) -ge "$QUIET_AFTER_S" ]; then WANT=1; else WANT=0; fi
 }

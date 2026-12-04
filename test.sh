@@ -292,8 +292,10 @@ check "ignition off for QUIET_AFTER_S: no cluster tags" 'wait_for 6 "grep -v Mic
 last=$(tail -n 1 "$T/logcat.args")
 check "quiet: no cluster tags, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V.*BTCMService:I.*ccncVol:V.*EQEngineApp:I.*EngineSound.audio:I.*AvmMode:D.*MicomAudioService:I \*:S"'
 check "quiet noted in info.txt and the log" 'grep -q "^quiet from file" "$T/usb1/creta-drive-logs/log1/info.txt" && grep -q "quiet: the ignition is off" "$T/notes"'
+check "1.1.5: the new mods' tags kept" 'echo "$last" | grep -q "RoadLearn:V.*BatteryWatchdog:V ButtonMapper:V"'
 echo 1 > "$T/ign"
 check "ignition on again: everything" 'wait_for 6 "[ \$(grep -c MicomD \"$T/logcat.args\") -ge 2 ]"'
+check "1.1.5: hv.ready asked, each value noted" 'wait_for 3 "grep -q \"hv.ready: 1\" \"$T/notes\"" && grep -q "hv.ready: 0" "$T/notes"'
 echo hang > "$T/ign"
 sleep 3
 check "no answer from the reading: still logging everything, one logcat" '[ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
