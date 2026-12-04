@@ -227,8 +227,8 @@ usable_drive() {
 
 # the car's READY state (hv.ready: upstream HMG-API has no ignition reading), asked in the background
 # (never holds up the log): WANT 1 once it has read 0 for QUIET_AFTER_S, 0 on anything else (ready,
-# another value, no answer, no vehicle service). Each new value is noted (its values on the Creta
-# haven't been seen yet: only 0 counts as off).
+# another value, no answer, no vehicle service). Each new value is noted. On the Creta (260902, 4 Dec
+# 2026) it reads 1 while driving and 0 about a minute after the car is parked and switched off.
 ignition() {
     tick
     [ "$UP" -ge "${IGN_NEXT:-0}" ] || return 0
