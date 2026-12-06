@@ -281,6 +281,25 @@ mkdir "$T/usb1/creta-drive-logs"
 check "low system, drive comes: logs on the drive, the system's log moved" 'wait_for 5 "[ -z \"\$(ls $T/data/pending)\" ]" && [ -s "$T/usb1/creta-drive-logs/log2/logcat-001.txt" ]'
 stop
 
+# --- 1.1.7: quiet in P, only when logging on the system ---
+setup parkquiet
+echo 1 > "$T/ign"
+echo 1 > "$T/gear"
+run GEAR_EVERY_S=1
+check "1.1.7: no drive, READY, in P for QUIET_AFTER_S: no cluster tags" 'wait_for 8 "grep -q \"quiet: in P, logging on the system\" \"$T/notes\"" && wait_for 4 "tail -n 1 \"$T/logcat.args\" | grep -v -q MicomD"'
+check "1.1.7: the reason in the system log's info.txt" 'grep -q "^quiet from file.*in P, logging on the system" "$T"/data/pending/b0001/info.txt'
+echo 0 > "$T/gear"
+check "1.1.7: out of P: everything again" 'wait_for 8 "tail -n 1 \"$T/logcat.args\" | grep -q MicomD:D"'
+stop
+setup parkdrive
+mkdir "$T/usb1/creta-drive-logs"
+echo 1 > "$T/ign"
+echo 1 > "$T/gear"
+run GEAR_EVERY_S=1
+sleep 4
+check "1.1.7: with a drive, READY and in P: everything logged" 'grep -q MicomD:D "$T/logcat.args" && ! grep -q "quiet:" "$T/notes" && tail -n 1 "$T/logcat.args" | grep -q MicomD:D'
+stop
+
 # --- quiet with the ignition off ---
 setup quiet
 mkdir "$T/usb1/creta-drive-logs"

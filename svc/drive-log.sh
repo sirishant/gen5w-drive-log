@@ -26,6 +26,10 @@
 # 1.1.4: HMG-API's gear.park reading, asked every GEAR_EVERY_S in the background and noted (HMG-API tag)
 # at each log's start and whenever it changes. HMG-API 2.0 only installs, updates and restarts when it
 # reads 1 (in P), with no override: these notes show whether it reads right on this car.
+# 1.1.7: on the system's storage (no drive, DATA_CAP 40 MB), quiet also after QUIET_AFTER_S in P
+# (gear.park 1), even with the car READY: on 6 Dec 2026 a 4-hour charge with the head unit on and no
+# drive filled the cap with cluster frames and deleted about 5 hours of logs. With a drive in,
+# everything is still logged while parked (a route start in P is worth having).
 # The variables below with a default can be set for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
@@ -53,7 +57,7 @@ TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController
 # Watchdog and Button Mapper. Upstream Wireless logs as HMG-API.
 # 1.1.6 tags: N ASS (Creta port): its modeled engine once a second (ASD_CRETA: speed, pedal, motor kW, load, regen,
 # revs, gear), runtime, wake and sound pack lines, and the car readings it shares with Engine Sound (EngineSound.veh).
-DL_VERSION=1.1.6
+DL_VERSION=1.1.7
 QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
 # 1.1.3, the rear camera's stacks: see cam_watch
 CAM_PKG=com.hkmc.system.app.rearcamera
@@ -274,6 +278,11 @@ gear() {
             *) _g=": no reading (${_l:-nothing})" ;;
         esac
     fi
+    case "$_g" in
+        " 1") [ -n "$PARK_AT" ] || PARK_AT=$UP ;;
+        "") ;;
+        *) PARK_AT= ;;   # out of P, no answer or no reading: not parked
+    esac
     if [ -n "$_g" ] && [ "$_g" != "$GEAR" ]; then
         GEAR=$_g
         note "gear.park$GEAR"
@@ -514,7 +523,7 @@ session() {
         echo "$_b-$K" > "$R/id"
         note "logging on the system ($R, at most $DATA_CAP bytes there)"
     fi
-    [ "$QUIET" = 1 ] && echo "quiet (no cluster frames): the ignition is off" >> "$R/info.txt"
+    [ "$QUIET" = 1 ] && echo "quiet (no cluster frames): ${QWHY:-the ignition is off}" >> "$R/info.txt"
     tick
     T0=$UP S=1
     [ $MODE = data ] && trim "$MAX" -
@@ -529,7 +538,7 @@ session() {
             M=$!
         fi
     fi
-    GEAR= GEAR_NEXT=0
+    GEAR= GEAR_NEXT=0 PARK_AT=
     while :; do
         sleep "$POLL_S"
         sync
@@ -552,13 +561,17 @@ session() {
         fi
         ignition
         gear
+        QWHY="the ignition is off"
+        if [ "$WANT" = 0 ] && [ $MODE = data ] && [ -n "$PARK_AT" ] && [ $((UP - PARK_AT)) -ge "$QUIET_AFTER_S" ]; then
+            WANT=1 QWHY="in P, logging on the system"
+        fi
         if [ "$WANT" != "${QUIET:-0}" ]; then
             QUIET=$WANT
             if [ "$QUIET" = 1 ]; then
-                note "quiet: the ignition is off, no cluster frames ($QUIET_OFF) until it's on"
-                echo "quiet from file $((S + 1)) $(date): the ignition is off" >> "$R/info.txt"
+                note "quiet: $QWHY, no cluster frames ($QUIET_OFF) until it's on"
+                echo "quiet from file $((S + 1)) $(date): $QWHY" >> "$R/info.txt"
             else
-                note "the ignition is on: everything logged"
+                note "everything logged again (ignition on, or out of P)"
                 echo "everything again from file $((S + 1)) $(date)" >> "$R/info.txt"
             fi
             next_segment

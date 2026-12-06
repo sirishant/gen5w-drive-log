@@ -1,14 +1,14 @@
 {
   "id": "drive-log-creta",
   "name": "Drive log (Creta)",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "hmgapi": ">=1.0.6",
   "authors": [
     "sirishant"
   ],
   "repo": "https://github.com/sirishant/HMG-API",
   "license": "AGPL-3.0",
-  "description": "Creta Electric India only. Logs cluster and navigation data to a USB drive with a creta-drive-logs folder; with no drive, up to 40 MB on the unit, moved to a drive once checked.",
+  "description": "Creta Electric India only. Logs cluster and navigation data to a USB drive with a creta-drive-logs folder; with no drive, up to 40 MB on the unit (no cluster frames after 2 minutes in P there), moved to a drive once checked.",
   "system": {
     "model": [
       "SU2IEV"
