@@ -1,0 +1,28 @@
+{
+  "id": "drive-log",
+  "name": "Drive log",
+  "version": "2.0.0",
+  "hmgapi": ">=1.0.6",
+  "authors": [
+    "sirishant"
+  ],
+  "repo": "https://github.com/sirishant/gen5w-drive-log",
+  "license": "AGPL-3.0",
+  "description": "Records the head unit's log on a USB drive with a drive-logs folder; with no drive, up to 40 MB on the unit, moved to a drive once checked. The generic base: HMG-API, crashes and processes. Meant to be copied and changed for one problem (a flavour); AGENTS.md in the repository says how.",
+  "usb": [
+    "drive-logs"
+  ],
+  "services": [
+    {
+      "name": "drive-log",
+      "script": "svc/drive-log.sh",
+      "user": "root"
+    }
+  ],
+  "vehicle": {
+    "read": [
+      "hv.ready",
+      "gear.park"
+    ]
+  }
+}

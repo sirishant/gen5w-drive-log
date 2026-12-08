@@ -1,28 +1,13 @@
 #!/system/bin/sh
-# Records the cluster frames, navigation, projection, Wi-Fi, Bluetooth, climate and EV log lines.
+# drive-log engine: records the head unit's log (logcat) on a USB drive, for a Gen5W head unit with
+# HMG-API (a service of the mod). What it records is the flavour's: svc/flavour.sh beside this file
+# sets FOLDER, TAGS and QUIET_OFF and may add flavour_start. This file is the plumbing every flavour
+# shares; AGENTS.md at the repository root says how to make a flavour and what must not change here.
 #
-# Your own flavour: this logger is made for one car (Creta Electric India) and for what we were
-# looking into, so it is published as source to copy, not as a package for every car. What is meant
-# to carry over is the plumbing: the drive folder as the switch, the capped fallback on the system,
-# the checked move to a drive, quiet while the car is off. To debug something else, copy the mod
-# under a new id and change:
-# - TAGS: the logcat tags and levels you want (logcat's TAG:LEVEL, *:S last). Debug or verbose on a
-#   busy tag is tens of thousands of lines an hour; QUIET_OFF lists the tags dropped while quiet.
-# - FOLDER: the folder name on the drive that turns logging on (and "usb" in mod.json to match).
-# - DATA_CAP and the other sizes below, if the system's 40 MB is too little or too much.
-# - mod.json: the id, the name, and "system", which holds it to the SU2IEV, IND unit; remove that
-#   to install on any unit HMG-API maps.
-# - cam_watch/cam_snap: a one-off for the Creta's rear camera (its package and a DATCService line);
-#   remove them if you don't need them.
-# - Quiet needs HMG-API's hv.ready reading (and gear.park on the system); a car that doesn't answer
-#   them is never quiet, so the system's cap fills sooner and its oldest logs go first.
-# Then package and sign it with your own author key (tools/mkmodpkg.sh). Logcat can hold Bluetooth
-# addresses, phone names and places from navigation: look before you share a log.
-#
-# Where (1.1.0: the drive when there is one, the system only otherwise, and the system cleans up):
-# - A USB drive with a creta-drive-logs folder (the folder is the switch: a drive without it is
-#   never written to): each start, or each time such a drive comes, gets its own logN folder;
-#   nothing on it is ever overwritten. No new log below 300 MB free, a running one stops below 100.
+# Where:
+# - A USB drive with a FOLDER folder (the folder is the switch: a drive without it is never
+#   written to): each start, or each time such a drive comes, gets its own logN folder; nothing on
+#   it is ever overwritten. No new log below 300 MB free, a running one stops below 100.
 # - No such drive (or it's nearly full): the head unit's own storage, this service's folder
 #   (HMGAPI_DATA, root only) under pending/bNNNN, at most DATA_CAP bytes (40 MB) in DATA_SEG_BYTES
 #   (4 MB) files, the oldest file deleted first, and only while /data keeps DATA_MIN_MB (300 MB)
@@ -33,29 +18,28 @@
 #   copied again next time. A move cut short (drive pulled) carries on into the same logN.
 # - A drive pulled mid-log: the log carries on on the system, in a new pending folder.
 # The log goes to logcat-001.txt, -002 ... a new file every SEG_BYTES (20 MB) on a drive; nothing is
-# dropped there (the car's logcat caps its own -r/-n rotation at 1 MB x 10).
+# dropped there (the unit's logcat caps its own -r/-n rotation at 1 MB x 10).
 # Quiet: with the car not READY for QUIET_AFTER_S (2 min; HMG-API's hv.ready reading, asked every
-# IGN_EVERY_S in the background), the cluster tags (QUIET_OFF) are left out until the ignition is
-# on again: an overnight charge with the head unit on made 179 MB, 93% of it cluster frames.
-# No answer from the reading counts as on (everything logged).
-# 1.1.1 tags: BTCMService:I back (the car's Bluetooth manager paging absent phones, which held up
-# Android Auto's pairing answer on 26 Nov), dalvikvm:D (GC pauses), Choreographer:I (skipped frames),
-# ActivityManager:I (process starts and deaths), USMService:V (the [SND] FUNC lines) and ccNC's tags.
-# 1.1.4: HMG-API's gear.park reading, asked every GEAR_EVERY_S in the background and noted (HMG-API tag)
-# at each log's start and whenever it changes. HMG-API 2.0 only installs, updates and restarts when it
-# reads 1 (in P), with no override: these notes show whether it reads right on this car.
-# 1.1.7: on the system's storage (no drive, DATA_CAP 40 MB), quiet also after QUIET_AFTER_S in P
-# (gear.park 1), even with the car READY: on 6 Dec 2026 a 4-hour charge with the head unit on and no
-# drive filled the cap with cluster frames and deleted about 5 hours of logs. With a drive in,
-# everything is still logged while parked (a route start in P is worth having).
-# The variables below with a default can be set for off-car tests.
+# IGN_EVERY_S in the background), the QUIET_OFF tags are left out until it's READY again. On the
+# system's storage (no drive) also after QUIET_AFTER_S in P (gear.park 1, asked every GEAR_EVERY_S).
+# No answer from a reading counts as on and not in P (everything logged). With QUIET_OFF empty
+# there's no quiet. Each new hv.ready and gear.park value is noted in the log (HMG-API tag).
+# Why quiet: on a Creta, an overnight charge with the head unit on logged 179 MB, 93% of it the
+# cluster's frames; a 4-hour charge with no drive filled the 40 MB cap and deleted 5 hours of logs.
+# The variables below with a default can be set by the flavour or for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
-FOLDER=creta-drive-logs
+ENGINE_VERSION=2.0.0
+ID=${HMGAPI_MOD:-drive-log}
+case "$0" in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
+# The flavour may replace this: it runs once, in the background, when the service starts.
+flavour_start() { :; }
+. "$HERE/flavour.sh"
+FOLDER=${FOLDER:-drive-logs}
 DRIVES=${DRIVES:-/storage/usb0 /storage/usb1 /storage/usb2}
 POLL_S=${POLL_S:-5}
 SEG_BYTES=${SEG_BYTES:-20971520}
-W=${HMGAPI_DATA:-/data/hmgapi/run/drive-log-creta/drive-log}
+W=${HMGAPI_DATA:-/data/hmgapi/run/$ID/drive-log}
 PD=$W/pending
 DATA_SEG_BYTES=${DATA_SEG_BYTES:-4194304}
 DATA_CAP=${DATA_CAP:-41943040}
@@ -65,26 +49,6 @@ IGN_EVERY_S=${IGN_EVERY_S:-30}
 QUIET_AFTER_S=${QUIET_AFTER_S:-120}
 GEAR_EVERY_S=${GEAR_EVERY_S:-5}
 BACKOFF_S=${BACKOFF_S:-60}
-TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V ChargeLearn:V RoadLearn:V EvLogUsb:I EvPrecond:V BatteryWatchdog:V ButtonMapper:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I EngineSound.veh:I ASD_CRETA:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I *:S"
-# 1.1.2 tags: ccNC 2.0.3 (smart control, seats, keys, start-up profile screen, uninstall cleanup), the start-up
-# screen itself (ConsentScreen), EQ Engine (is EQ on CarPlay active?) and Engine Sound underruns (EngineSound.audio).
-# 1.1.3 tags: the rear camera's own lines (AvmMode: "CameraClosing Time", "load releaseDisplay in N ms"; its JNI, HAL and
-# the video decoder), SplitScreen and ModeManagerService at info and up (debug is ~55,000 lines an hour), MicomAudioService
-# at info: the camera app's main thread stalls 1 to 11 s after the camera goes off with Android Auto on screen (29 Nov).
-# 1.1.5 tags: upstream EV routing's learning and USB log (ChargeLearn, RoadLearn, EvLogUsb, EvPrecond), Battery
-# Watchdog and Button Mapper. Upstream Wireless logs as HMG-API.
-# 1.1.6 tags: N ASS (Creta port): its modeled engine once a second (ASD_CRETA: speed, pedal, motor kW, load, regen,
-# revs, gear), runtime, wake and sound pack lines, and the car readings it shares with Engine Sound (EngineSound.veh).
-DL_VERSION=1.1.7
-QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
-# 1.1.3, the rear camera's stacks: see cam_watch
-CAM_PKG=com.hkmc.system.app.rearcamera
-CAM_DELAY_S=${CAM_DELAY_S:-1}
-CAM_WAIT_S=${CAM_WAIT_S:-3}
-CAM_GAP_S=${CAM_GAP_S:-20}
-CAM_MAX=${CAM_MAX:-12}
-CAM_BYTES_MAX=${CAM_BYTES_MAX:-2097152}
-TRACES=${TRACES:-/data/anr/traces.txt}
 
 toast() {
     am broadcast -a com.hkmc.intent.action.TOAST -e com.hkmc.intent.extra.TOAST_MESSAGE "$1" --ez com.hkmc.intent.extra.TOAST_POPUPSHOWING true >/dev/null 2>&1
@@ -93,7 +57,7 @@ toast() {
 # to the service's log and the HMG-API tag (so into the drive log as well)
 note() {
     echo "$(date) $1"
-    log -t HMG-API "[drive-log-creta] $1" >/dev/null 2>&1
+    log -t HMG-API "[$ID] $1" >/dev/null 2>&1
 }
 
 # free space in MB (toolbox df: Filesystem Size Used Free Blksize, with K/M/G);
@@ -249,7 +213,7 @@ usable_drive() {
     return 0
 }
 
-# the car's READY state (hv.ready: upstream HMG-API has no ignition reading), asked in the background
+# the car's READY state (hv.ready: HMG-API has no ignition reading), asked in the background
 # (never holds up the log): WANT 1 once it has read 0 for QUIET_AFTER_S, 0 on anything else (ready,
 # another value, no answer, no vehicle service). Each new value is noted. On the Creta (260902, 4 Dec
 # 2026) it reads 1 while driving and 0 about a minute after the car is parked and switched off.
@@ -277,7 +241,7 @@ ignition() {
     if [ -n "$OFF_AT" ] && [ $((UP - OFF_AT)) -ge "$QUIET_AFTER_S" ]; then WANT=1; else WANT=0; fi
 }
 
-# 1.1.4: the gear.park reading, asked in the background like the ignition; noted when it differs from
+# the gear.park reading, asked in the background like the ignition; noted when it differs from
 # GEAR (the last one noted, empty at each log's start): "gear.park 1", "gear.park 0", "gear.park -"
 # (the car didn't answer), "gear.park: no answer" or "gear.park: no reading (<hmgapid's answer>)"
 gear() {
@@ -374,7 +338,7 @@ reserve() {
             _n=1
             while [ -d "$DRV/log$_n" ]; do _n=$((_n + 1)); done
             mkdir "$DRV/log$_n" || return 0
-            if ! { echo "id $_id"; echo "Written on the head unit's own storage while no drive was in; moved here by drive-log-creta $DL_VERSION, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
+            if ! { echo "id $_id"; echo "Written on the head unit's own storage while no drive was in; moved here by $ID $VERSION, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
                 return 0
             fi
             echo "$_n" > "$_p/dest" || return 0
@@ -438,75 +402,6 @@ next_segment() {
     kill "$O" 2>/dev/null
 }
 
-# 1.1.3, the rear camera: after the camera goes off with Android Auto on screen, the camera app's main thread
-# stalls 1 to 11 s and its window stays on top (Creta logs 26-29 Nov). While logging to a drive, CAM_DELAY_S
-# after each camera-off (DATCService "onRearViewStatusChanged : false") the camera app is asked for its threads'
-# stacks with SIGQUIT, as Android itself does for every ANR: Dalvik appends them to $TRACES and the app carries on.
-# What it added is copied into the log folder as camera-stack-NN.txt: the main thread's stack names the call it
-# waits in. Never while the camera is on again (checked just before the signal), at most CAM_MAX a start and
-# CAM_GAP_S apart. Older buffered lines are skipped: the watch logs a marker first and acts only on lines after it.
-cam_snap() {   # $1: the camera-off line's date and time, $2: its number
-    sleep "$CAM_DELAY_S"
-    [ -f "$W/cam-off" ] || { note "camera stack $2: the camera is on again, not asked"; return 0; }
-    _cf=
-    read -r _cf < "$W/cam-folder" 2>/dev/null
-    [ -n "$_cf" ] && [ -d "$_cf" ] || return 0
-    _cp=
-    ps > "$W/ps.txt" 2>/dev/null
-    while read -r _a _b _c; do
-        case "$_c" in *" $CAM_PKG") _cp=$_b ;; esac
-    done < "$W/ps.txt"
-    case "$_cp" in ''|*[!0-9]*) note "camera stack $2: $CAM_PKG isn't running"; return 0 ;; esac
-    _s0=$(size_of "$TRACES"); [ -n "$_s0" ] || _s0=0
-    [ -f "$W/cam-off" ] || { note "camera stack $2: the camera is on again, not asked"; return 0; }
-    kill -3 "$_cp" 2>/dev/null || { note "camera stack $2: the signal was refused"; return 0; }
-    sleep "$CAM_WAIT_S"
-    _s1=$(size_of "$TRACES"); [ -n "$_s1" ] || _s1=0
-    _o=$_cf/camera-stack-$2.txt
-    echo "rear camera off at $1 (log time); stacks asked $CAM_DELAY_S s later, pid $_cp; $TRACES grew from $_s0 to $_s1 bytes" > "$_o" || return 0
-    _g=$((_s1 - _s0))
-    if [ "$_g" -gt 0 ]; then
-        [ "$_g" -gt "$CAM_BYTES_MAX" ] && _g=$CAM_BYTES_MAX
-        dd if="$TRACES" bs=1 skip="$_s0" count="$_g" >> "$_o" 2>/dev/null
-    else
-        echo "(nothing added to $TRACES: the stacks may be in the log, tag dalvikvm)" >> "$_o"
-    fi
-    sync
-    note "camera stack $2: $_g bytes (rear camera off at $1)"
-}
-
-cam_watch() {
-    while :; do
-        read -r _u0 _x < /proc/uptime
-        _tok="camera watch $$ $_u0"
-        log -t HMG-API "[drive-log-creta] $_tok" >/dev/null 2>&1
-        logcat -v threadtime -s HMG-API:I DATCService:D 2>/dev/null | {
-            _seen= _k=0 _last=-100000
-            while read -r _d _t _p _i _v _g _r; do
-                if [ -z "$_seen" ]; then
-                    case "$_r" in *"$_tok"*) _seen=1 ;; esac
-                    continue
-                fi
-                case "$_r" in
-                    *"onRearViewStatusChanged : true"*) rm -f "$W/cam-off" ;;
-                    *"onRearViewStatusChanged : false"*)
-                        : > "$W/cam-off"
-                        [ "$_k" -lt "$CAM_MAX" ] || continue
-                        [ -s "$W/cam-folder" ] || continue
-                        read -r _u _x < /proc/uptime
-                        _u=${_u%.*}
-                        [ $((_u - _last)) -ge "$CAM_GAP_S" ] || continue
-                        _k=$((_k + 1)) _last=$_u
-                        case $_k in ?) _kk=0$_k ;; *) _kk=$_k ;; esac
-                        cam_snap "$_d $_t" "$_kk" &
-                        ;;
-                esac
-            done
-        }
-        sleep "$BACKOFF_S"
-    done
-}
-
 # one log: $1 drive (on DRV) or data (on the system), until the place goes or something better comes
 session() {
     MODE=$1 M= WHY=
@@ -515,7 +410,7 @@ session() {
         N=1
         while [ -d "$DRV/log$N" ]; do N=$((N + 1)); done
         R=$DRV/log$N MAX=$SEG_BYTES
-        if ! mkdir -p "$R" || ! { echo "log $N date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta $DL_VERSION"; } > "$R/info.txt"; then
+        if ! mkdir -p "$R" || ! { echo "log $N date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "$ID $VERSION (drive-log engine $ENGINE_VERSION)"; } > "$R/info.txt"; then
             note "the drive refused a write: logging on the system until it's plugged in again"
             BAD=$DRV
             return
@@ -531,7 +426,7 @@ session() {
         done
         K=$((K + 1))
         R=$PD/b$(pad4 $K) MAX=$DATA_SEG_BYTES
-        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "drive-log-creta $DL_VERSION, on the system: no drive with a $FOLDER folder (or it was nearly full)"; } > "$R/info.txt"; then
+        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "$ID $VERSION (drive-log engine $ENGINE_VERSION), on the system: no drive with a $FOLDER folder (or it was nearly full)"; } > "$R/info.txt"; then
             note "can't write to $R: not logging"
             sleep "$BACKOFF_S"
             return
@@ -541,7 +436,7 @@ session() {
         echo "$_b-$K" > "$R/id"
         note "logging on the system ($R, at most $DATA_CAP bytes there)"
     fi
-    [ "$QUIET" = 1 ] && echo "quiet (no cluster frames): ${QWHY:-the ignition is off}" >> "$R/info.txt"
+    [ "$QUIET" = 1 ] && echo "quiet (without $QUIET_OFF): ${QWHY:-the ignition is off}" >> "$R/info.txt"
     tick
     T0=$UP S=1
     [ $MODE = data ] && trim "$MAX" -
@@ -549,7 +444,7 @@ session() {
     start_logcat "$SEGF"
     sync
     if [ $MODE = drive ]; then
-        echo "$R" > "$W/cam-folder"
+        echo "$R" > "$W/log-folder"   # for the flavour: the drive log being written
         toast "Drive log running"
         if [ -n "$MOVES" ]; then
             move_all &
@@ -583,10 +478,11 @@ session() {
         if [ "$WANT" = 0 ] && [ $MODE = data ] && [ -n "$PARK_AT" ] && [ $((UP - PARK_AT)) -ge "$QUIET_AFTER_S" ]; then
             WANT=1 QWHY="in P, logging on the system"
         fi
+        [ -n "$QUIET_OFF" ] || WANT=0
         if [ "$WANT" != "${QUIET:-0}" ]; then
             QUIET=$WANT
             if [ "$QUIET" = 1 ]; then
-                note "quiet: $QWHY, no cluster frames ($QUIET_OFF) until it's on"
+                note "quiet: $QWHY, without $QUIET_OFF until it's on"
                 echo "quiet from file $((S + 1)) $(date): $QWHY" >> "$R/info.txt"
             else
                 note "everything logged again (ignition on, or out of P)"
@@ -601,7 +497,7 @@ session() {
             next_segment
         fi
     done
-    rm -f "$W/cam-folder"
+    rm -f "$W/log-folder"
     kill "$L" 2>/dev/null
     [ -n "$M" ] && kill "$M" 2>/dev/null
     sync
@@ -620,8 +516,15 @@ session() {
 }
 
 mkdir -p "$PD"
-rm -f "$W/cam-folder" "$W/cam-off"
-cam_watch &
+rm -f "$W/log-folder"
+# TAGS end with the default for every other tag: *:S (silent) normally, *:I or *:W for a short
+# capture to find which tags a problem shows up under (far more lines: AGENTS.md)
+case "$TAGS" in
+    *"*:"[VDIWEFS]) ;;
+    *) note "flavour.sh: TAGS must end with a *:LEVEL default, normally *:S: not logging"
+       while :; do sleep "$BACKOFF_S"; done ;;
+esac
+flavour_start &
 QUIET=0 WANT=0
 while :; do
     if usable_drive; then

@@ -1,0 +1,252 @@
+#!/bin/sh
+# Off-car tests of the engine (svc/drive-log.sh) under mksh, run with the fixture flavour
+# (test/flavour-fixture.sh), and checks of every flavour in the repository (this mod's and the
+# examples'). Each case runs the service on its own; a must-fail control runs a broken copy (the
+# system's file deleted before its copy is checked) and expects the no-loss check to catch it.
+cd "$(dirname "$0")"
+ROOT=$(cd .. && pwd)
+ENGINE=$PWD/svc/drive-log.sh FLAV=$ROOT/test/flavour-fixture.sh MODJSON=$PWD/mod.json
+. "$ROOT/test/lib.sh"
+
+# --- the shell the unit has ---
+setup shell
+MKSH=$(command -v mksh)
+check "toolbox-only PATH: no printf, head, tail, sed, awk, wc, stat, md5sum, basename" \
+    '! PATH=$T/bin "$MKSH" -c "command -v printf || command -v head || command -v tail || command -v sed || command -v awk || command -v wc || command -v stat || command -v md5sum || command -v basename" >/dev/null'
+check "the engine calls no command the unit lacks" 'unit_commands_ok "$ENGINE"'
+
+# --- a drive with the folder: as before ---
+setup drive
+run
+sleep 0.6
+check "no folder on any drive: nothing on the drives" '[ -z "$(ls "$T/usb0")" ] && [ -z "$(ls "$T/usb1")" ]'
+check "no folder: logging on the system instead" 'wait_for 3 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
+mkdir "$T/usb1/$F"
+check "folder: a log on the drive" 'wait_for 3 "[ -s \"$T/usb1/$F/log2/logcat-001.txt\" ]"'
+check "drive without the folder untouched" '[ -z "$(ls "$T/usb0")" ]'
+check "logcat to its own numbered files, no logcat rotation" '! grep -q -- "-f\|-r \|-n " "$T/logcat.args" && grep -q "MicomD:D" "$T/logcat.args" && grep -q "\*:S" "$T/logcat.args"'
+check "a new file every SEG_BYTES" 'wait_for 4 "[ -s \"$T/usb1/$F/log2/logcat-002.txt\" ]"'
+check "one logcat running" '[ "$(logcats)" = 1 ]'
+check "said so" 'grep -q "Drive log running" "$T/toasts"'
+check "the flavour's tags, everything else silent" 'grep -q "^-v threadtime HMG-API:V MicomD:D Kept:I \*:S\$" "$T/logcat.args"'
+rm -rf "$T/usb1/$F/log2"
+check "log folder deleted: a new log" 'wait_for 4 "[ -s \"$T/usb1/$F/log2/logcat-001.txt\" ] || [ -s \"$T/usb1/$F/log3/logcat-001.txt\" ]"'
+echo 50M > "$T/free_usb"
+check "drive nearly full: the drive log stops and says so" 'wait_for 3 "grep -q \"nearly full, logging on the system\" \"$T/toasts\""'
+nlogs=$(ls "$T/usb1/$F" | grep -c log)
+check "drive nearly full: logging on the system" 'wait_for 3 "[ -d \"$T/data/pending/b0002\" ] || [ -d \"$T/data/pending/b0001\" ]" && wait_for 3 "[ \$(logcats) = 1 ]"'
+sleep 1
+check "drive nearly full: no new log on it" '[ "$(ls "$T/usb1/$F" | grep -c log)" = "$nlogs" ]'
+check "service still running" 'alive'
+stop
+
+# --- no drive: the system's log stays under its cap ---
+setup cap
+run DATA_CAP=12000
+sleep 4
+check "no drive: nothing on the drives" '[ -z "$(ls "$T/usb0")" ] && [ -z "$(ls "$T/usb1")" ]'
+check "no drive: files on the system" '[ "$(ls "$T/data/pending/b0001" | grep -c logcat-)" -ge 2 ]'
+check "the system's log under its cap (12000 + one poll)" '[ "$(pending_bytes)" -le 16000 ]'
+check "oldest file deleted first" '[ ! -f "$T/data/pending/b0001/logcat-001.txt" ] && grep -q "cap: deleted b0001/logcat-001.txt" "$T/data/pending/b0001/info.txt"'
+check "one logcat running" '[ "$(logcats)" = 1 ]'
+check "the system's folder is root-only" '[ "$(stat -c %a "$T/data/pending/b0001")" = 700 ]'
+stop
+
+# --- a drive comes: the system's logs move, checked, then deleted (md5) ---
+setup plug
+seed b0001
+run
+check "no drive: a new log on the system next to the earlier one" 'wait_for 3 "[ -s \"$T/data/pending/b0002/logcat-001.txt\" ]"'
+mkdir "$T/usb1/$F"
+check "plug: the system's logs moved (log1 earlier start, log2 this one), live log3" 'wait_for 5 "[ ! -d \"$T/data/pending/b0001\" ] && [ ! -d \"$T/data/pending/b0002\" ]" && [ -s "$T/usb1/$F/log3/logcat-001.txt" ]'
+check "plug: the earlier start's files on the drive, the same bytes" 'no_loss'
+check "plug: marked as from the system, each file checked by md5" 'grep -q "^Written on the head unit" "$T/usb1/$F/log1/FROM-SYSTEM.txt" && [ "$(grep -c "md5" "$T/usb1/$F/log1/FROM-SYSTEM.txt")" = 3 ] && grep -q "^complete" "$T/usb1/$F/log2/FROM-SYSTEM.txt"'
+check "plug: info.txt says log N from the system" 'grep -q "^log 1 from the system" "$T/usb1/$F/log1/info.txt" && grep -q "^log 2 from the system" "$T/usb1/$F/log2/info.txt"'
+V_ENGINE=$(sed -n 's/^ENGINE_VERSION=//p' "$ENGINE")
+check "info.txt and FROM-SYSTEM.txt name the mod, the flavour's version and the engine's" 'grep -q "^$ID 0.0.0-test (drive-log engine $V_ENGINE)\$" "$T/usb1/$F/log3/info.txt" && grep -q "$ID 0.0.0-test" "$T/usb1/$F/log1/FROM-SYSTEM.txt"'
+check "plug: the system is clean" '[ -z "$(ls "$T/data/pending")" ]'
+check "plug: said so" 'grep -q "2 log(s) moved from the system" "$T/toasts"'
+check "plug: one logcat, on the drive" '[ "$(logcats)" = 1 ]'
+stop
+
+# --- the same without md5: byte compare ---
+setup cmp
+touch "$T/no_md5"
+seed b0001
+mkdir "$T/usb1/$F"
+run
+check "no md5: moved, checked byte for byte" 'wait_for 5 "[ ! -d \"$T/data/pending/b0001\" ]" && [ "$(grep -c "byte for byte" "$T/usb1/$F/log1/FROM-SYSTEM.txt")" = 3 ] && no_loss'
+stop
+
+# --- no md5 and no cmp: nothing can be checked, so nothing is deleted ---
+setup nocheck
+touch "$T/no_md5" "$T/no_cmp"
+seed b0001
+mkdir "$T/usb1/$F"
+run
+check "no way to check: the system keeps its files" 'wait_for 4 "[ \"\$(grep -c \"NOT moved\" \"$T/usb1/$F/log1/FROM-SYSTEM.txt\" 2>/dev/null)\" = 3 ]" && [ -f "$T/data/pending/b0001/logcat-001.txt" ] && no_loss && ! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
+stop
+
+# --- a bad copy: kept on the system; and the must-fail control ---
+setup corrupt
+echo corrupt > "$T/cpmode"
+seed b0001
+mkdir "$T/usb1/$F"
+run
+check "bad copy: the others moved, the bad one kept on the system" 'wait_for 5 "grep -q \"NOT moved logcat-002\" \"$T/usb1/$F/log1/FROM-SYSTEM.txt\" 2>/dev/null" && [ ! -f "$T/data/pending/b0001/logcat-001.txt" ] && [ -f "$T/data/pending/b0001/logcat-002.txt" ] && no_loss'
+check "bad copy: no 'moved' toast" '! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
+stop
+setup control
+echo corrupt > "$T/cpmode"
+seed b0001
+mkdir "$T/usb1/$F"
+# the broken copy: the system's file deleted right after cp, before the check
+grep -q '^                cp "$_mf" "$_mt" 2>/dev/null$' "$S" || { echo "FAIL  control: the cp line moved"; fail=1; }
+while IFS= read -r l; do
+    case "$l" in '                cp "$_mf" "$_mt" 2>/dev/null') printf '%s\n' "$l" '                rm "$_mf"' ;; *) printf '%s\n' "$l" ;; esac
+done < "$S" > "$S.mut" && mv "$S.mut" "$S"
+run
+wait_for 5 "grep -q 'NOT moved logcat-002' '$T/usb1/$F/log1/FROM-SYSTEM.txt' 2>/dev/null" || true
+check "must-fail control: deleting before the check loses a file, and the no-loss check sees it" '! no_loss >/dev/null'
+stop
+
+# --- the drive pulled mid-log, and mid-move ---
+setup pull
+mkdir "$T/usb1/$F"
+run
+check "drive log running" 'wait_for 3 "[ -s \"$T/usb1/$F/log1/logcat-001.txt\" ]"'
+mv "$T/usb1/$F" "$T/pulled"
+check "pulled mid-log: logging on the system" 'wait_for 4 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
+check "pulled mid-log: one logcat, service running" 'wait_for 3 "[ \$(logcats) = 1 ]" && alive'
+check "pulled mid-log: said so in the log" 'grep -q "the drive went away" "$T/notes"'
+stop
+setup pullmove
+echo slow > "$T/cpmode"
+seed b0001
+seed b0002
+run
+sleep 0.5
+mkdir "$T/usb1/$F"
+wait_for 4 "grep -q '^moved' '$T/usb1/$F/log1/FROM-SYSTEM.txt' 2>/dev/null" || true
+mv "$T/usb1/$F" "$T/pulled"
+check "pulled mid-move: nothing lost" 'sleep 1; no_loss'
+check "pulled mid-move: some moved, the rest still on the system" '[ -f "$T/pulled/log1/logcat-001.txt" ] && [ -d "$T/data/pending/b0002" ]'
+check "pulled mid-move: logging on the system, one logcat" 'wait_for 4 "[ \$(logcats) = 1 ]" && [ -n "$(ls "$T/data/pending" | grep -v "^b000[12]$")" ] && alive'
+mv "$T/pulled" "$T/usb1/$F"
+rm -rf "$T/pulled"
+check "plugged again: the move carries on into the same folders" 'wait_for 10 "[ -z \"\$(ls $T/data/pending)\" ]" && no_loss && [ "$(grep -l "^id oldboot-b0001" "$T"/usb1/$F/log*/FROM-SYSTEM.txt | wc -l)" = 1 ]'
+stop
+
+# --- the system low on space ---
+setup low
+echo 250M > "$T/free_data"
+run
+sleep 1.5
+check "system low, no drive: nothing written, said so once" '[ -z "$(ls "$T/data/pending" 2>/dev/null)" ] && [ ! -f "$T/logcat.args" ] && [ "$(grep -c "not logging" "$T/notes")" = 1 ] && alive'
+echo 730.7M > "$T/free_data"
+check "room again: logging on the system" 'wait_for 3 "[ -s \"$T/data/pending/b0001/logcat-001.txt\" ]"'
+echo 290M > "$T/free_data"
+check "low while logging: stops" 'wait_for 3 "[ \$(logcats) = 0 ]" && grep -q "logging stopped" "$T/notes" && alive'
+mkdir "$T/usb1/$F"
+check "low system, drive comes: logs on the drive, the system's log moved" 'wait_for 5 "[ -z \"\$(ls $T/data/pending)\" ]" && [ -s "$T/usb1/$F/log2/logcat-001.txt" ]'
+stop
+
+# --- quiet in P, only when logging on the system ---
+setup parkquiet
+echo 1 > "$T/ign"
+echo 1 > "$T/gear"
+run GEAR_EVERY_S=1
+check "no drive, READY, in P for QUIET_AFTER_S: without the QUIET_OFF tags" 'wait_for 8 "grep -q \"quiet: in P, logging on the system\" \"$T/notes\"" && wait_for 4 "tail -n 1 \"$T/logcat.args\" | grep -v -q MicomD"'
+check "the reason in the system log's info.txt" 'grep -q "^quiet from file.*in P, logging on the system" "$T"/data/pending/b0001/info.txt'
+echo 0 > "$T/gear"
+check "out of P: everything again" 'wait_for 8 "tail -n 1 \"$T/logcat.args\" | grep -q MicomD:D"'
+stop
+setup parkdrive
+mkdir "$T/usb1/$F"
+echo 1 > "$T/ign"
+echo 1 > "$T/gear"
+run GEAR_EVERY_S=1
+sleep 4
+check "with a drive, READY and in P: everything logged" 'grep -q MicomD:D "$T/logcat.args" && ! grep -q "quiet:" "$T/notes" && tail -n 1 "$T/logcat.args" | grep -q MicomD:D'
+stop
+
+# --- quiet with the ignition off ---
+setup quiet
+mkdir "$T/usb1/$F"
+echo 1 > "$T/ign"
+run
+check "ignition on: everything" 'wait_for 3 "[ -f \"$T/logcat.args\" ]" && grep -q MicomD:D "$T/logcat.args"'
+echo 0 > "$T/ign"
+check "ignition off for QUIET_AFTER_S: without the QUIET_OFF tags" 'wait_for 6 "grep -v MicomD \"$T/logcat.args\" | grep -q HMG-API:V" && [ "$(logcats)" = 1 ]'
+last=$(tail -n 1 "$T/logcat.args")
+check "quiet: the QUIET_OFF tags out, the others kept" '[ "$last" = "-v threadtime HMG-API:V Kept:I *:S" ]'
+check "quiet noted in info.txt and the log" 'grep -q "^quiet from file" "$T/usb1/$F/log1/info.txt" && grep -q "quiet: the ignition is off" "$T/notes"'
+echo 1 > "$T/ign"
+check "ignition on again: everything" 'wait_for 6 "[ \$(grep -c MicomD \"$T/logcat.args\") -ge 2 ]"'
+check "hv.ready asked, each value noted" 'wait_for 3 "grep -q \"hv.ready: 1\" \"$T/notes\"" && grep -q "hv.ready: 0" "$T/notes"'
+echo hang > "$T/ign"
+sleep 3
+check "no answer from the reading: still logging everything, one logcat" '[ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
+rm -f "$T/ign"
+stop
+
+# --- the gear.park reading, noted at a log's start and when it changes ---
+setup gear
+mkdir "$T/usb1/$F"
+echo 1 > "$T/ign"
+gn() { _g=$(grep -c "$ID\] gear.park$1\$" "$T/notes" 2>/dev/null) || true; echo "${_g:-0}"; }
+check "every reading the engine asks hmgapid for is declared in mod.json" '(for r in $(grep -o "hmgapid vehicle [a-z0-9._]*" "$ENGINE" | while read -r a b c; do echo "$c"; done); do grep -q "\"$r\"" mod.json || { echo "      undeclared: $r"; exit 1; }; done)'
+run GEAR_EVERY_S=1
+check "gear: no vehicle service yet: noted as no reading" 'wait_for 4 "[ \$(gn \": no reading (the vehicle service is not running (yet))\") = 1 ]"'
+echo 1 > "$T/gear"
+check "gear: in P: noted once" 'wait_for 4 "[ \$(gn \" 1\") = 1 ]" && sleep 1.5 && [ "$(gn " 1")" = 1 ]'
+echo 0 > "$T/gear"
+check "gear: out of P: noted" 'wait_for 4 "[ \$(gn \" 0\") = 1 ]"'
+echo - > "$T/gear"
+check "gear: the car didn't answer: noted as -" 'wait_for 4 "[ \$(gn \" -\") = 1 ]"'
+echo hang > "$T/gear"
+check "gear: no answer from hmgapid: noted, ignition still read, one logcat, logging everything" 'wait_for 6 "[ \$(gn \": no answer\") = 1 ]" && [ "$(logcats)" = 1 ] && alive && tail -n 1 "$T/logcat.args" | grep -q MicomD'
+echo 1 > "$T/gear"
+check "gear: back in P after no answer: noted again" 'wait_for 4 "[ \$(gn \" 1\") = 2 ]"'
+kill $(cat "$T/logcat.pids") 2>/dev/null || true
+check "gear: a new log (logcat started again): the reading noted again" 'wait_for 6 "[ \$(gn \" 1\") = 3 ]"'
+stop
+
+# --- the flavour's part: flavour_start, no quiet without QUIET_OFF, TAGS that must end with *:S ---
+setup hook
+run
+check "flavour_start: ran once, in the background, the log going" 'wait_for 3 "[ -s \"$T/data/flavour-started\" ]" && wait_for 3 "[ \$(logcats) = 1 ]" && [ "$(grep -c . "$T/data/flavour-started")" = 1 ]'
+sleep 0.6
+check "flavour_start: no log-folder while logging on the system" '[ ! -s "$T/data/seen-folders" ]'
+mkdir "$T/usb1/$F"
+check "flavour_start: log-folder names the drive log being written" 'wait_for 4 "grep -q \"^$T/usb1/$F/log[0-9]*\$\" \"$T/data/seen-folders\" 2>/dev/null"'
+stop
+setup noquiet
+cp "$FLAV" "$T/svc/flavour.sh"; echo 'QUIET_OFF=""' >> "$T/svc/flavour.sh"
+echo 0 > "$T/ign"
+run
+sleep 3
+check "QUIET_OFF empty: never quiet, every logcat with all the tags" '! grep -q "quiet:" "$T/notes" && grep -q "hv.ready: 0" "$T/notes" && ! grep -v -q "MicomD:D" "$T/logcat.args"'
+stop
+setup nostar
+cp "$FLAV" "$T/svc/flavour.sh"; echo 'TAGS="HMG-API:V Kept:I"' >> "$T/svc/flavour.sh"
+run
+sleep 1
+check "TAGS without a *:LEVEL default last: not logging, says why" '[ ! -f "$T/logcat.args" ] && grep -q "TAGS must end with a \*:LEVEL default" "$T/notes" && alive'
+stop
+
+# --- every flavour in the repository: each mod folder's (drive-log/ and any copy beside it) and the examples' ---
+for fl in "$ROOT"/*/svc/flavour.sh "$ROOT"/examples/*/flavour.sh; do
+    d=${fl%/*}; [ "${d##*/}" = svc ] && d=${d%/svc}
+    name=${d#$ROOT/}
+    mj=$d/mod.json
+    check "$name: parses under mksh" '"$MKSH" -n "$fl"'
+    check "$name: calls no command the unit lacks" 'unit_commands_ok "$fl"'
+    eval "$("$MKSH" -c '. "$1" >/dev/null 2>&1; echo "fv=\"$VERSION\" ff=\"$FOLDER\" ft=\"$TAGS\" fq=\"$QUIET_OFF\""' sh "$fl")"
+    check "$name: VERSION ($fv) is mod.json's" '[ -n "$fv" ] && grep -q "\"version\": \"$fv\"" "$mj"'
+    check "$name: FOLDER is a plain name, and in mod.json's usb" 'case "$ff" in ""|*[!A-Za-z0-9._-]*) false ;; esac && grep -q "\"$ff\"" "$mj"'
+    check "$name: TAGS are TAG:LEVEL, a *:LEVEL default last (*:S but for a short capture)" '_ok=1; for w in $ft; do case "$w" in *:[VDIWEFS]) ;; *) _ok=0 ;; esac; done; [ $_ok = 1 ] && case "$ft" in *" *:"?) true ;; *) false ;; esac'
+    check "$name: every QUIET_OFF tag is in TAGS" '_ok=1; for w in $fq; do case " $ft " in *" $w "*) ;; *) _ok=0 ;; esac; done; [ $_ok = 1 ]'
+done
+
+finish
