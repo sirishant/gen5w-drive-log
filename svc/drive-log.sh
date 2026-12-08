@@ -1,6 +1,24 @@
 #!/system/bin/sh
 # Records the cluster frames, navigation, projection, Wi-Fi, Bluetooth, climate and EV log lines.
 #
+# Your own flavour: this logger is made for one car (Creta Electric India) and for what we were
+# looking into, so it is published as source to copy, not as a package for every car. What is meant
+# to carry over is the plumbing: the drive folder as the switch, the capped fallback on the system,
+# the checked move to a drive, quiet while the car is off. To debug something else, copy the mod
+# under a new id and change:
+# - TAGS: the logcat tags and levels you want (logcat's TAG:LEVEL, *:S last). Debug or verbose on a
+#   busy tag is tens of thousands of lines an hour; QUIET_OFF lists the tags dropped while quiet.
+# - FOLDER: the folder name on the drive that turns logging on (and "usb" in mod.json to match).
+# - DATA_CAP and the other sizes below, if the system's 40 MB is too little or too much.
+# - mod.json: the id, the name, and "system", which holds it to the SU2IEV, IND unit; remove that
+#   to install on any unit HMG-API maps.
+# - cam_watch/cam_snap: a one-off for the Creta's rear camera (its package and a DATCService line);
+#   remove them if you don't need them.
+# - Quiet needs HMG-API's hv.ready reading (and gear.park on the system); a car that doesn't answer
+#   them is never quiet, so the system's cap fills sooner and its oldest logs go first.
+# Then package and sign it with your own author key (tools/mkmodpkg.sh). Logcat can hold Bluetooth
+# addresses, phone names and places from navigation: look before you share a log.
+#
 # Where (1.1.0: the drive when there is one, the system only otherwise, and the system cleans up):
 # - A USB drive with a creta-drive-logs folder (the folder is the switch: a drive without it is
 #   never written to): each start, or each time such a drive comes, gets its own logN folder;
