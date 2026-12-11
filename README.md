@@ -58,5 +58,6 @@ AGPL-3.0 (`LICENSE`), as HMG-API.
 
 The logger ran on a Creta Electric India (`SU2IEV`, head unit software 260430 and 260902) as
 `drive-log-creta` 1.0 to 1.1.7, from October to December 2026. This layout (engine 2.0.0 with
-flavours) is the same logger split in two; it passes the off-car tests and hasn't run in a car
-yet.
+flavours, the same logger split in two) has run there as `drive-log-creta` 1.2.1 since
+8 December 2026. Engine 2.1.0 (a drive pulled and back within one check) and `drive-log-creta`
+1.2.2 pass the off-car tests and haven't run in a car yet.

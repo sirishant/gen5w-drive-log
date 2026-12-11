@@ -36,8 +36,8 @@ Levels are logcat's: `V`erbose, `D`ebug, `I`nfo, `W`arn, `E`rror, `F`atal, `S`il
 | `ccnc*:V` `ccNCHome:V` `ccncDev:I` `ccncCarMedia:I` | ccNC, a community home and climate mod | while it was installed |
 | `ConsentScreen:V` | the start-up consent screen | whether a mod's start waited on it |
 | `EQEngineApp:I` `EQEngine:I` `EQECPW:I` `EQEDrv:I` | EQ Engine, a sound mod | whether EQ on CarPlay was active |
-| `EngineSound.audio:I` `EngineSound.veh:I` `ASD_CRETA:I` `ASD_RUNTIME:I` `ASD_WAKE:I` `ASD_PACK_VERIFY:I` | Engine Sound and N ASS (active sound mods): audio underruns, the car readings they use, the modelled engine once a second | sound lag and dropouts |
-| `AvmMode:D` `RearCamera-JNI:D` `TCC_RearCamera_HAL:D` `TCC_OMX_DEC:D` | the rear camera app, its JNI and HAL, the video decoder (`CameraClosing Time`, `load releaseDisplay in N ms`) | the camera app stalling after reverse with Android Auto on screen |
+| `EngineSound.audio:I` `EngineSound.veh:I` `ASD_CRETA:I` `ASD_RUNTIME:I` `ASD_WAKE:I` `ASD_PACK_VERIFY:I` | Engine Sound and N ASS (active sound mods): audio underruns, the car readings they use, the modelled engine once a second | sound lag and dropouts. `ASD_CRETA` is `QUIET_OFF`: once a second all night while the car is off |
+| `AvmMode:D` `RearCamera-JNI:D` `TCC_RearCamera_HAL:D` `TCC_OMX_DEC:D` | the rear camera app, its JNI and HAL, the video decoder (`CameraClosing Time`, `load releaseDisplay in N ms`) | the camera app stalling after reverse with Android Auto on screen. `AvmMode` is `QUIET_OFF`: with the screen off it repeats the surround-view button status, about 70 lines a minute |
 | `SplitScreen:I` `ModeManagerService:I` | split screen and the mode manager | same; at `D` they are about 55,000 lines an hour, so `I` |
 | `MicomAudioService:I` | MICOM audio routing | same |
 
@@ -68,6 +68,13 @@ more thing, bounded in count and size, into `$W/log-folder`'s folder.
 - Without quiet, an overnight charge with the head unit on logged 179 MB, 93% of it cluster
   frames. Before quiet-in-P, a 4-hour charge with no drive in filled the 40 MB cap and deleted
   about 5 hours of earlier logs.
+- With quiet, an 8-hour overnight AC charge with no drive in (11 Dec, 1.2.1) still logged 27.6 MB:
+  72% the rear camera app's button status (`AvmMode`), 13% N ASS's modelled engine (`ASD_CRETA`).
+  Both are `QUIET_OFF` from 1.2.2, so the system's 40 MB lasts about 6 times as long.
+- A FAT stick was pulled and back within 2.6 s, inside one 5 s check: its folder was there again,
+  but logcat still wrote to the old mount and the rest of that log never reached the stick (the
+  next log's buffer replay covered the gap that time). Engine 2.1.0 notices this by logcat's
+  position in its file.
 - One FAT stick got corrupted during the testing (cause not found). The move from the system to a
   drive checks every file before deleting the system's copy, so a bad copy loses nothing.
 - The main log buffer holds only seconds on these units (about 10 s on a US EV6): logcat has to

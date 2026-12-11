@@ -5,7 +5,7 @@
 # looking into the same things; use it as a source of tags, and of a flavour_start that does more
 # than log. Copy what you need into your own flavour (AGENTS.md).
 
-VERSION=1.2.1
+VERSION=1.2.2
 # The folder that turns it on (the Creta's own name, so its drives keep working).
 FOLDER=creta-drive-logs
 # Groups, in order (NOTES.md): HMG-API, projection (DiPO, iAP2, Android Auto) and the hotspot; the
@@ -15,8 +15,11 @@ FOLDER=creta-drive-logs
 # frames, the sound settings service; ccNC; the start-up screen; EQ Engine; Engine Sound and N ASS;
 # the rear camera, split screen, mode manager and MICOM audio.
 TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V ChargeLearn:V RoadLearn:V EvLogUsb:I EvPrecond:V BatteryWatchdog:V BCMService:D ButtonMapper:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I EngineSound.veh:I ASD_CRETA:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I *:S"
-# The cluster's frames: by far the most lines, and no use while the car is off.
-QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V"
+# Left out while the car is off (NOTES.md): the cluster's frames, by far the most lines while
+# driving; the rear camera app's surround-view button status (AvmMode, about 70 lines a minute with
+# the screen off: 72% of an overnight charge's log) and N ASS's modelled engine once a second
+# (ASD_CRETA, 13%). Without these two the system's 40 MB lasts about 6 times as long.
+QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V AvmMode:D ASD_CRETA:I"
 
 # The rear camera's thread stacks (CAM_*: off-car tests set them shorter).
 CAM_PKG=com.hkmc.system.app.rearcamera
