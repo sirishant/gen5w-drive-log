@@ -28,7 +28,8 @@ Levels are logcat's: `V`erbose, `D`ebug, `I`nfo, `W`arn, `E`rror, `F`atal, `S`il
 | `AndroidRuntime:E` | Java crashes (FATAL EXCEPTION with the stack) | always |
 | `ActivityManager:I` | process starts and deaths, ANRs | always; `W` misses process deaths |
 | `EvCar:V` `EvModelSender:V` `EvLiveData:V` `EvDriveLog:V` `ChargeLearn:V` `RoadLearn:V` `EvLogUsb:I` `EvPrecond:V` `CarPlayEV:V` | EV routing mods for Google Maps and CarPlay (energy model, live data, learning, preconditioning) | the EV routing port |
-| `BatteryWatchdog:V` `ButtonMapper:V` | two community mods | tried on this car (Battery Watchdog found no 12 V reading on it) |
+| `BatteryWatchdog:V` `ButtonMapper:V` | two community mods | tried on this car (Battery Watchdog 0.8.0 found no 12 V reading on it: the telematics service's `getBatSoc` reads 0) |
+| `BCMService:D` | the body control service: its 12 V levels (`BCM mBcmStatusCache.mSocStatus N` when the body network's `RES_Batt_SoC` changes; `ign on batSoc = N` each time something calls `getBatSoc_M`), seat heaters, listener registrations. About 6 lines a minute | the 12 V level. In earlier full captures `getBatSoc_M` was 255 (no value) every time and `mSocStatus` 84-88 while the HV battery stayed at 79.5 %, so `mSocStatus` (`getSocStatus`) is probably the 12 V battery's charge (a guess until it is seen to move with charging). Kept while the car is off |
 | `dalvikvm:D` | GC pauses and Dalvik messages | stalls in projection |
 | `Choreographer:I` | skipped frames | UI stalls |
 | `USMService:V` | the sound settings service (`[SND]` lines) | volume and sound mods |

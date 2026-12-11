@@ -14,7 +14,7 @@ mkdir "$T/usb1/$F"
 echo 1 > "$T/ign"
 run
 check "a log on the drive's $F folder" 'wait_for 3 "[ -s \"$T/usb1/$F/log1/logcat-001.txt\" ]"'
-check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.0 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
+check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.1 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
 A=$T/logcat.args
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$A"'
 check "tags of finished investigations gone" '! grep -q "MicomAudioService:D\|EngineSound:\|EngineSound.service" "$A"'
@@ -29,7 +29,7 @@ echo 0 > "$T/ign"
 check "car off for QUIET_AFTER_S: no cluster tags" 'wait_for 6 "grep -q \"quiet: the ignition is off\" \"$T/notes\"" && wait_for 4 "lastargs | grep -v -q MicomD"'
 last=$(lastargs)
 check "quiet: none of the cluster's, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V.*BTCMService:I.*ccncVol:V.*EQEngineApp:I.*EngineSound.audio:I.*AvmMode:D.*MicomAudioService:I \*:S"'
-check "upstream mods' tags kept while quiet" 'echo "$last" | grep -q "RoadLearn:V.*BatteryWatchdog:V ButtonMapper:V"'
+check "upstream mods' tags and the body module's kept while quiet" 'echo "$last" | grep -q "RoadLearn:V.*BatteryWatchdog:V BCMService:D ButtonMapper:V"'
 check "N ASS tags kept while quiet" 'echo "$last" | grep -q "EngineSound.veh:I ASD_CRETA:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I"'
 stop
 
