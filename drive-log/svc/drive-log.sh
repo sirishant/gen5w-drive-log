@@ -17,6 +17,10 @@
 #   its copy on the system is deleted. A file that doesn't check out stays on the system and is
 #   copied again next time. A move cut short (drive pulled) carries on into the same logN.
 # - A drive pulled mid-log: the log carries on on the system, in a new pending folder.
+# - A drive pulled and back within a check (on a Creta, 2.6 s): its folder is there again, but
+#   logcat still writes to the file on the old, dead mount. Seen by logcat's own position in its
+#   file (/proc/<pid>/fdinfo/1) being past the file's size on the drive, twice in a row; the log
+#   ends (a line in its info.txt) and a new logN starts, whose logcat replays the system's buffer.
 # The log goes to logcat-001.txt, -002 ... a new file every SEG_BYTES (20 MB) on a drive; nothing is
 # dropped there (the unit's logcat caps its own -r/-n rotation at 1 MB x 10).
 # Quiet: with the car not READY for QUIET_AFTER_S (2 min; HMG-API's hv.ready reading, asked every
@@ -29,7 +33,7 @@
 # The variables below with a default can be set by the flavour or for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
-ENGINE_VERSION=2.0.0
+ENGINE_VERSION=2.1.0
 ID=${HMGAPI_MOD:-drive-log}
 case "$0" in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
 # The flavour may replace this: it runs once, in the background, when the service starts.
@@ -139,6 +143,38 @@ num() {
         esac
     done
     echo "$_k"
+}
+
+# how far logcat ($1) has written into its file (/proc/<pid>/fdinfo/1, root only); empty when it
+# can't be read
+written() {
+    _w=
+    { while read -r _k _v; do
+        case "$_k" in pos:) _w=$_v; break ;; esac
+    done < "/proc/$1/fdinfo/1"; } 2>/dev/null
+    case "$_w" in ''|*[!0-9]*) ;; *) echo "$_w" ;; esac
+}
+
+# true when logcat has been past the end of the file it should be writing ($1) twice in a row: the
+# file it writes isn't that one (the drive went and came back). Its position is read first, then the size, so on the
+# same file the size is never less. STALE counts the checks in a row.
+stale() {
+    _w=$(written "$L")
+    _z=$(size_of "$1")
+    if [ -z "$FDNOTE" ]; then
+        if [ -n "$_w" ]; then FDNOTE=1; else FDNOTE=0; fi
+        if [ $FDNOTE = 1 ]; then
+            note "drive check: by logcat's position in its file"
+        else
+            note "drive check: logcat's position can't be read, so a drive pulled and back within $POLL_S s isn't noticed"
+        fi
+    fi
+    if [ -n "$_w" ] && [ -n "$_z" ] && [ "$_w" -gt "$_z" ]; then
+        STALE=$((STALE + 1))
+    else
+        STALE=0
+    fi
+    [ "$STALE" -ge 2 ]
 }
 
 has_segments() {
@@ -451,7 +487,7 @@ session() {
             M=$!
         fi
     fi
-    GEAR= GEAR_NEXT=0 PARK_AT=
+    GEAR= GEAR_NEXT=0 PARK_AT= STALE=0
     while :; do
         sleep "$POLL_S"
         sync
@@ -464,6 +500,8 @@ session() {
                 FULL=$DRV WHY=full
                 break
             fi
+            segf "$R" $S
+            if stale "$SEGF"; then WHY=swapped; break; fi
         else
             if usable_drive; then WHY=drive; break; fi
             if low "$W" "$DATA_MIN_MB"; then
@@ -503,6 +541,10 @@ session() {
     sync
     case $WHY in
         gone) [ $MODE = drive ] && note "the drive went away: logging on the system" ;;
+        swapped)
+            echo "ended $(date): the drive went away and came back, logcat was still writing to the old one (${SEGF##*/} stops early), the log carries on in the next logN" >> "$R/info.txt" 2>/dev/null
+            note "the drive went away and came back: a new log"
+            ;;
         died)
             tick
             if [ $((UP - T0)) -lt "$BACKOFF_S" ]; then   # ended soon after it started: not again at once

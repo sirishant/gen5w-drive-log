@@ -1,7 +1,7 @@
 {
   "id": "drive-log",
   "name": "Drive log",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "hmgapi": ">=1.0.6",
   "authors": [
     "sirishant"

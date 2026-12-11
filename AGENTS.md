@@ -140,4 +140,7 @@ moves pending logs to a drive when one comes, each file checked by size and md5 
 before the system's copy goes; reads HMG-API's `hv.ready` every 30 s and `gear.park` every 5 s
 (`hmgapid vehicle ...`, declared in `mod.json`), and leaves out `QUIET_OFF` after 2 minutes not
 READY, or, on the unit's storage only, 2 minutes in P. No answer from a reading counts as on.
+A drive pulled and plugged back within one check still has its folder, but logcat writes to the old
+mount: when logcat's position in its file (`/proc/<pid>/fdinfo/1`) is past the file's size on the
+drive twice in a row, that log ends and a new `logN` starts.
 `TAGS` must end with a `*:LEVEL` default (normally `*:S`) or it doesn't log.

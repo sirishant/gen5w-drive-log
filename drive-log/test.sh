@@ -37,6 +37,7 @@ nlogs=$(ls "$T/usb1/$F" | grep -c log)
 check "drive nearly full: logging on the system" 'wait_for 3 "[ -d \"$T/data/pending/b0002\" ] || [ -d \"$T/data/pending/b0001\" ]" && wait_for 3 "[ \$(logcats) = 1 ]"'
 sleep 1
 check "drive nearly full: no new log on it" '[ "$(ls "$T/usb1/$F" | grep -c log)" = "$nlogs" ]'
+check "files rolling over every few polls: no false 'came back'" '! grep -q "came back" "$T/notes"'
 check "service still running" 'alive'
 stop
 
@@ -135,6 +136,36 @@ check "pulled mid-move: logging on the system, one logcat" 'wait_for 4 "[ \$(log
 mv "$T/pulled" "$T/usb1/$F"
 rm -rf "$T/pulled"
 check "plugged again: the move carries on into the same folders" 'wait_for 10 "[ -z \"\$(ls $T/data/pending)\" ]" && no_loss && [ "$(grep -l "^id oldboot-b0001" "$T"/usb1/$F/log*/FROM-SYSTEM.txt | wc -l)" = 1 ]'
+stop
+
+# --- the drive pulled and back within a check (2.6 s on a Creta): its folder is there again, but
+# logcat writes to the old mount. Here the file being written is swapped for a frozen copy (one
+# rename, so the folder never goes): the log must end and a new one start ---
+swap_case() {   # $1 the case, $2 "control": the engine without the check
+    setup "$1"
+    if [ "$2" = control ]; then
+        sed 's/if stale "\$SEGF"; then WHY=swapped/if false; then WHY=swapped/' "$S" > "$S.c" && mv "$S.c" "$S"
+        grep -q 'if false; then WHY=swapped' "$S" || { echo "FAIL  control: the check's line moved"; fail=1; }
+    fi
+    mkdir "$T/usb1/$F"
+    run SEG_BYTES=10000000
+    D=$T/usb1/$F
+    wait_for 3 "[ -s \"$D/log1/logcat-001.txt\" ]"
+    sleep 1.5
+}
+swap_file() { cp "$D/log1/logcat-001.txt" "$T/frozen" && mv "$T/frozen" "$D/log1/logcat-001.txt"; }
+swap_case swap
+check "drive check: logcat's position is read, and said so" 'grep -q "drive check: by logcat.s position in its file" "$T/notes"'
+check "a drive that stays: no new log, no false alarm" '[ ! -d "$D/log2" ] && ! grep -q "came back" "$T/notes"'
+swap_file
+check "pulled and back within a check: a new log on it" 'wait_for 4 "[ -s \"$D/log2/logcat-001.txt\" ]"'
+check "... the old log's info.txt says why it ends" 'grep -q "^ended .*went away and came back.*carries on in the next logN" "$D/log1/info.txt"'
+check "... and the HMG-API log" 'grep -q "the drive went away and came back: a new log" "$T/notes"'
+check "... one logcat, service running, nothing on the system" 'wait_for 3 "[ \$(logcats) = 1 ]" && alive && [ -z "$(ls "$T/data/pending")" ]'
+stop
+swap_case swapcontrol control
+swap_file
+check "must-fail control: without the check the swap goes unnoticed (no new log)" 'sleep 2; [ ! -d "$D/log2" ] && alive'
 stop
 
 # --- the system low on space ---
