@@ -5,7 +5,7 @@
 # looking into the same things; use it as a source of tags, and of a flavour_start that does more
 # than log. Copy what you need into your own flavour (AGENTS.md).
 
-VERSION=1.2.2
+VERSION=1.2.3
 # The folder that turns it on (the Creta's own name, so its drives keep working).
 FOLDER=creta-drive-logs
 # Groups, in order (NOTES.md): HMG-API, projection (DiPO, iAP2, Android Auto) and the hotspot; the

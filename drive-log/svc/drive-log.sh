@@ -33,7 +33,7 @@
 # The variables below with a default can be set by the flavour or for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
-ENGINE_VERSION=2.1.0
+ENGINE_VERSION=2.1.1
 ID=${HMGAPI_MOD:-drive-log}
 case "$0" in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
 # The flavour may replace this: it runs once, in the background, when the service starts.
@@ -232,19 +232,30 @@ usable_drive() {
     DRV=$(folder)
     if [ -z "$DRV" ]; then
         BAD= FULL=
-        return 1
-    fi
-    if [ "$DRV" = "$BAD" ]; then
-        DRV=
+        CAUSE="no mounted drive with $FOLDER"
         return 1
     fi
     if low "$DRV" 300; then
+        CAUSE="below 300 MB free on $DRV"
         if [ "$FULL" != "$DRV" ]; then
             toast "Drive log: the drive is nearly full, logging on the system"
             note "the drive is nearly full (below 300 MB): logging on the system"
         fi
         FULL=$DRV DRV=
         return 1
+    fi
+    if [ "$DRV" = "$BAD" ]; then
+        CAUSE="write failed on $DRV, retrying every $BACKOFF_S s"
+        tick
+        if [ "$UP" -lt "$RETRY_AT" ]; then DRV=; return 1; fi
+        RETRY_AT=$((UP + BACKOFF_S))
+        # Keep internal capture running while the mount is read-only. Only
+        # remove a directory that this probe created, never an existing one.
+        _probe=$DRV/.drive-log-check-$$-$UP
+        if ! mkdir "$_probe" 2>/dev/null; then DRV=; return 1; fi
+        rmdir "$_probe" 2>/dev/null
+        note "the drive accepts writes again"
+        BAD=
     fi
     return 0
 }
@@ -374,7 +385,7 @@ reserve() {
             _n=1
             while [ -d "$DRV/log$_n" ]; do _n=$((_n + 1)); done
             mkdir "$DRV/log$_n" || return 0
-            if ! { echo "id $_id"; echo "Written on the head unit's own storage while no drive was in; moved here by $ID $VERSION, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
+            if ! { echo "id $_id"; echo "Written on the head unit's own storage while USB logging was unavailable; moved here by $ID $VERSION, each file checked before the system's copy was deleted."; } > "$DRV/log$_n/FROM-SYSTEM.txt"; then
                 return 0
             fi
             echo "$_n" > "$_p/dest" || return 0
@@ -447,7 +458,9 @@ session() {
         while [ -d "$DRV/log$N" ]; do N=$((N + 1)); done
         R=$DRV/log$N MAX=$SEG_BYTES
         if ! mkdir -p "$R" || ! { echo "log $N date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "$ID $VERSION (drive-log engine $ENGINE_VERSION)"; } > "$R/info.txt"; then
-            note "the drive refused a write: logging on the system until it's plugged in again"
+            note "the drive refused a write: logging on the system and retrying in $BACKOFF_S s"
+            tick
+            RETRY_AT=$((UP + BACKOFF_S))
             BAD=$DRV
             return
         fi
@@ -462,7 +475,7 @@ session() {
         done
         K=$((K + 1))
         R=$PD/b$(pad4 $K) MAX=$DATA_SEG_BYTES
-        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "$ID $VERSION (drive-log engine $ENGINE_VERSION), on the system: no drive with a $FOLDER folder (or it was nearly full)"; } > "$R/info.txt"; then
+        if ! mkdir -p "$R" || ! { echo "date $(date) uptime $(cat /proc/uptime)"; getprop ro.build.product; echo "$ID $VERSION (drive-log engine $ENGINE_VERSION), on the system: $CAUSE"; } > "$R/info.txt"; then
             note "can't write to $R: not logging"
             sleep "$BACKOFF_S"
             return

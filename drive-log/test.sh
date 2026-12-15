@@ -41,6 +41,17 @@ check "files rolling over every few polls: no false 'came back'" '! grep -q "cam
 check "service still running" 'alive'
 stop
 
+# A mount can recover without ever disappearing between two polls.
+setup retry
+mkdir -p "$T/usb1/$F"
+touch "$T/usb1/$F/log1"
+run BACKOFF_S=3
+check "write failure recorded on internal storage" 'wait_for 3 "grep -q \"write failed\" \"$T/data/pending/b0001/info.txt\" 2>/dev/null"'
+check "never overwrite the obstruction" '[ -f "$T/usb1/$F/log1" ]'
+rm -f "$T/usb1/$F/log1"
+check "retry on same mount without a replug" 'wait_for 8 "grep -q \"accepts writes again\" \"$T/notes\" && test -s \"$T/data/log-folder\""'
+stop
+
 # --- no drive: the system's log stays under its cap ---
 setup cap
 run DATA_CAP=12000

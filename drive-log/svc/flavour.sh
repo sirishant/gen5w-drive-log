@@ -8,7 +8,7 @@
 # activity manager's process starts, deaths and ANRs. A few hundred lines an hour on a quiet unit.
 
 # The same as mod.json's "version" (test.sh checks).
-VERSION=2.1.0
+VERSION=2.1.1
 # The folder on a USB drive that turns logging on (also in mod.json's "usb").
 FOLDER=drive-logs
 # logcat's TAG:LEVEL filters (V D I W E F), ending with *:S so that nothing else is logged.
