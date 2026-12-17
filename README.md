@@ -1,5 +1,7 @@
 # gen5w-drive-log
 
+[Creta integration notes](CRETA.md) cover the dashboard, idle export and eject workflow.
+
 > **Made by AI agents.** The code, tests and documents in this repository were written by AI
 > coding agents (Claude Code, by Anthropic). The repository's owner directed the work and tested
 > it in one car, a Creta Electric (India). Use it with that in mind.
