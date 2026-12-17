@@ -9,11 +9,41 @@ ENGINE=$PWD/svc/drive-log.sh FLAV=$ROOT/test/flavour-fixture.sh MODJSON=$PWD/mod
 . "$ROOT/test/lib.sh"
 
 # --- the shell the unit has ---
+check "manual export integration" 'sh "$ROOT/test/manual.sh"'
+check "logger status integration" 'sh "$ROOT/test/status.sh"'
+check "cooperative eject integration" 'sh "$ROOT/test/eject.sh"'
 setup shell
 MKSH=$(command -v mksh)
 check "toolbox-only PATH: no printf, head, tail, sed, awk, wc, stat, md5sum, basename" \
     '! PATH=$T/bin "$MKSH" -c "command -v printf || command -v head || command -v tail || command -v sed || command -v awk || command -v wc || command -v stat || command -v md5sum || command -v basename" >/dev/null'
 check "the engine calls no command the unit lacks" 'unit_commands_ok "$ENGINE"'
+
+# Exercise the production search order, with both mount roots under the fixture.
+setup aliases
+sed "s@/storage/usb@$T/storage/usb@g;s@/mnt/media_rw/usb@$T/media_rw/usb@g" "$S" > "$S.new"
+mv "$S.new" "$S"
+mkdir -p "$T/storage/usb0/$F-idle" "$T/media_rw/usb0/$F-idle"
+run DRIVES=
+check "dual mounts prefer storage" 'wait_for 4 "test -s $T/storage/usb0/$F-idle/log1/logcat-001.txt"'
+check "no duplicate writer on media_rw" '[ -z "$(ls "$T/media_rw/usb0/$F-idle")" ]'
+stop
+setup media
+sed "s@/storage/usb@$T/storage/usb@g;s@/mnt/media_rw/usb@$T/media_rw/usb@g" "$S" > "$S.new"
+mv "$S.new" "$S"
+mkdir -p "$T/media_rw/usb1/$F-idle" "$T/p/self" "$T/sys/dev/block/8:1"
+echo "12 1 8:1 / /mnt/media_rw/usb1 rw - vfat /dev/block/vold/8:1 rw" > "$T/p/self/mountinfo"
+echo "10 0 10 0 1 0 20 0 0 0 0" > "$T/sys/dev/block/8:1/stat"
+echo "0.0 0" > "$T/p/uptime"
+run DRIVES= USB_PROC="$T/p" USB_SYS="$T/sys" USB_IDLE_S=180 SEG_BYTES=200000 DATA_SEG_BYTES=200000
+check "raw mount: internal log begins" 'wait_for 4 "test -s $T/data/pending/b0001/logcat-001.txt"'
+for now in 20 40 60 80 100 120 140 160 179; do
+    echo "$now.0 0" > "$T/p/next"; mv "$T/p/next" "$T/p/uptime"; sleep 0.6
+done
+check "raw mount: no early USB writes" '[ -z "$(ls "$T/media_rw/usb1/$F-idle")" ]'
+echo "180.0 0" > "$T/p/next"; mv "$T/p/next" "$T/p/uptime"
+check "raw mount: idle then verified backfill" 'wait_for 5 "test -s $T/media_rw/usb1/$F-idle/log1/logcat-001.txt && test ! -e $T/data/pending/b0001/logcat-001.txt"'
+check "raw mount: live log too" 'wait_for 3 "test -s $T/media_rw/usb1/$F-idle/log2/logcat-001.txt"'
+stop
 
 # --- a drive with the folder: as before ---
 setup drive
@@ -81,6 +111,27 @@ check "plug: said so" 'grep -q "2 log(s) moved from the system" "$T/toasts"'
 check "plug: one logcat, on the drive" '[ "$(logcats)" = 1 ]'
 stop
 
+# Internal flushes are not tied to every poll. Check actual copy order, not numbering.
+setup latest
+seed b0001
+cat > "$T/bin/sync" <<EOF
+#!/bin/sh
+echo flush >> "$T/flushes"
+EOF
+mv "$T/bin/cp" "$T/bin/realcp"
+cat > "$T/bin/cp" <<EOF
+#!/bin/sh
+echo "\$1" >> "$T/order"
+exec "$T/bin/realcp" "\$@"
+EOF
+chmod +x "$T/bin/cp"
+run
+sleep 1.2
+check "buffering: no global flush on each poll" 'alive && [ "$(wc -l < "$T/flushes")" = 1 ]'
+mkdir "$T/usb1/$F"
+check "most recent session first, earlier data preserved" 'wait_for 6 "[ ! -d $T/data/pending/b0001 ]" && head -1 "$T/order" | grep -q b0002/logcat-001.txt && no_loss'
+stop
+
 # --- the same without md5: byte compare ---
 setup cmp
 touch "$T/no_md5"
@@ -104,9 +155,51 @@ setup corrupt
 echo corrupt > "$T/cpmode"
 seed b0001
 mkdir "$T/usb1/$F"
-run
+run COPY_RETRY_S=2 SEG_BYTES=200000
 check "bad copy: the others moved, the bad one kept on the system" 'wait_for 5 "grep -q \"NOT moved logcat-002\" \"$T/usb1/$F/log1/FROM-SYSTEM.txt\" 2>/dev/null" && [ ! -f "$T/data/pending/b0001/logcat-001.txt" ] && [ -f "$T/data/pending/b0001/logcat-002.txt" ] && no_loss'
 check "bad copy: no 'moved' toast" '! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
+check "failed copy schedules a retry, no premature removal" 'wait_for 4 "grep -q retrying.*2 $T/notes" && no_loss'
+rm "$T/cpmode"
+check "retry without unplugging, same receipt, all originals recovered" 'wait_for 6 "test ! -d $T/data/pending/b0001" && no_loss && [ "$(grep -c "^moved logcat-" "$T/usb1/$F/log1/FROM-SYSTEM.txt")" = 3 ]'
+check "live logger uninterrupted, no duplicate log session" '[ "$(wc -l < "$T/logcat.pids")" = 1 ] && [ -s "$T/usb1/$F/log2/logcat-001.txt" ] && [ ! -d "$T/usb1/$F/log3" ]'
+stop
+setup retryreceipt
+echo corrupt > "$T/cpmode"
+seed b0001
+mkdir "$T/usb1/$F"
+run COPY_RETRY_S=2
+check "retry queued before receipt replacement" 'wait_for 5 "grep -q retrying.*2 $T/notes 2>/dev/null"'
+echo "id different" > "$T/usb1/$F/log1/FROM-SYSTEM.txt"
+echo untouched > "$T/usb1/$F/log1/logcat-002.txt"
+rm "$T/cpmode"
+check "retry refuses replacement receipt" 'wait_for 5 "grep -q receipt.*changed $T/notes" && grep -qx untouched "$T/usb1/$F/log1/logcat-002.txt" && cmp "$T/orig/b0001/logcat-002.txt" "$T/data/pending/b0001/logcat-002.txt"'
+
+stop
+# A cached copy can compare equal even though the flush failed or a drive
+# appeared at the same mount between the check and deletion.
+setup flushfail
+seed b0001
+mkdir "$T/usb1/$F"
+echo '#!/bin/sh
+exit 1' > "$T/bin/sync"
+run COPY_RETRY_S=1
+check "sync failure: equal bytes do not authorize deleting internal logs" 'wait_for 5 "grep -q \"USB sync failed\" \"$T/notes\"" && [ -s "$T/data/pending/b0001/logcat-001.txt" ] && no_loss'
+check "persistent sync failure: keep even equal log after second attempt" 'wait_for 5 "[ \$(grep -c \"USB sync failed\" $T/notes) -ge 2 ]" && [ -s "$T/data/pending/b0001/logcat-001.txt" ] && no_loss'
+cp "$T/bin/sync.host" "$T/bin/sync"
+check "sync recovered without unplugging: verify and finish" 'wait_for 5 "test ! -d $T/data/pending/b0001" && no_loss'
+
+stop
+setup switchreceipt
+seed b0001
+mkdir "$T/usb1/$F"
+cat > "$T/bin/sync" <<EOF
+#!/bin/sh
+if [ -f "$T/usb1/$F/log1/logcat-001.txt" ]; then
+    echo "id another-session" > "$T/usb1/$F/log1/FROM-SYSTEM.txt"
+fi
+EOF
+run
+check "receipt changed during copy: keep internal files and stop" 'wait_for 5 "grep -q \"USB changed during verification\" \"$T/notes\"" && [ -s "$T/data/pending/b0001/logcat-001.txt" ] && [ ! -f "$T/usb1/$F/log1/logcat-002.txt" ] && no_loss'
 stop
 setup control
 echo corrupt > "$T/cpmode"

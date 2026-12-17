@@ -109,12 +109,13 @@ STUB
     while IFS= read -r l; do
         case "$l" in export\ PATH=*) echo "export PATH=$T/bin" ;; *) printf '%s\n' "$l" ;; esac
     done < "$ENGINE" > "$S"
+    cp "${ENGINE%/*}/usb-idle.sh" "$T/svc/"
     cp "$FLAV" "$T/svc/flavour.sh"
 }
 
 # start the service ($S) with test timings; extra VAR=value arguments go first
 run() {
-    env HMGAPI_MOD="$ID" HMGAPI_DATA="$T/data" DRIVES="$T/usb0 $T/usb1" POLL_S=0.2 SEG_BYTES=2000 DATA_SEG_BYTES=3000 DATA_CAP=100000 \
+    env USB_IDLE_S=0 HMGAPI_MOD="$ID" HMGAPI_DATA="$T/data" DRIVES="$T/usb0 $T/usb1" POLL_S=0.2 SEG_BYTES=2000 DATA_SEG_BYTES=3000 DATA_CAP=100000 \
         IGN_EVERY_S=1 QUIET_AFTER_S=1 BACKOFF_S=1 "$@" mksh "$S" > "$T/svc.log" 2>&1 &
     P=$!
 }
@@ -139,7 +140,7 @@ no_loss() {
         b=${o#$T/orig/}; f=${b##*/}; k=${b%%/*}
         if cmp -s "$o" "$T/data/pending/$k/$f"; then continue; fi
         found=
-        for d in "$T"/usb1/$F/log* "$T"/pulled/log*; do
+        for d in "$T"/usb0/$F-idle/log* "$T"/usb1/$F/log* "$T"/pulled/log*; do
             [ -f "$d/$f" ] && grep -q "^id oldboot-$k\$" "$d/FROM-SYSTEM.txt" 2>/dev/null && cmp -s "$o" "$d/$f" && found=1
         done
         [ -n "$found" ] || { echo "      lost: $b"; return 1; }

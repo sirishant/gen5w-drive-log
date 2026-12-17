@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.sirishant.drivelog" android:versionCode="130" android:versionName="1.2.10">
+ <!-- The Creta ActivityManager checks this even in Activity.finish(). -->
+ <uses-permission android:name="android.permission.GET_TASKS"/>
+ <application android:label="@string/app_name" android:theme="@android:style/Theme.Holo.NoActionBar" android:allowBackup="false" android:icon="@drawable/drive_log">
+  <activity android:name=".ExportActivity" android:exported="true" android:launchMode="singleTop">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity>
+ </application>
+</manifest>

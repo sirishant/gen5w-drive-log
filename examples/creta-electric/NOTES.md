@@ -79,3 +79,38 @@ more thing, bounded in count and size, into `$W/log-folder`'s folder.
   drive checks every file before deleting the system's copy, so a bad copy loses nothing.
 - The main log buffer holds only seconds on these units (about 10 s on a US EV6): logcat has to
   run all the time; a `logcat -d` afterwards misses almost everything.
+
+## Manual export (1.2.9, HMG-API 2.0)
+
+Build with bash examples/creta-electric/build-export.sh. In P, open Drive Log from
+the app menu after package updates finish and tap Export now. The manual service
+signals the running logger through its private data directory. The request is valid
+for 20 seconds on the same boot and writable mount, with no active I/O at handoff.
+The logger keeps its normal free space, receipt, verification and retry rules.
+The UI checks the service log. Completion covers buffered Drive Log segments only.
+Live logging continues, so eject the USB before removing it. This does not start a
+separate EV export or affect Battery Watchdog. Closing the UI does not cancel copying.
+
+## Drive Log 1.2.10 and Creta EV Routing standalone 0.9.0-creta.5
+
+The two cards show the service samples. The idle bar follows measured activity on the USB partition.
+The last verified time is the last saved file copied to any USB, in head-unit time. It excludes
+direct live writes and checks that found existing files unchanged. Buffered files include the open
+internal segment. A missing or stale EV heartbeat disables eject. Neither APK nor UI needs USB access.
+
+In Park, finish media playback and updates before using Export Drive Log. This opens the existing
+gate for this mount. The EV copier checks independently and can follow Drive Log's ready marker.
+Wait for live logging with no backlog and an idle EV copier on the same port. Eject USB requires
+a second tap to confirm. Both writers must acknowledge a pause on the same boot and mount. Drive
+Log buffers internally during the pause. Active EV USB-only streaming does not enable the button.
+The request expires if either writer is unresponsive. Normal EV logging keeps the capped CSV backup.
+
+The manual service checks Park again after syncing and waiting for quiet. It sends only a normal
+volume unmount to stock vold for the selected usb0, usb1 or usb2. It does not retry with force.
+Safe to remove requires command success, vold state 1 and both mount paths absent. Unknown responses
+leave removal unconfirmed. Do not unplug on timeout or busy. Logs resume when the hold is released
+or expires if the volume remains mounted. A successful eject needs unplug and reinsert to resume USB.
+
+Off-car checks include sh test/dashboard.sh and sh test/eject.sh. Set EV_SCRIPT to the companion
+offload.sh path for the two-writer test. The volume controller is simulated. Confirm the actual
+vold response format, rendering and media events on a parked unit before relying on this feature.

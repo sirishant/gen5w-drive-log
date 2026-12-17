@@ -14,7 +14,7 @@ mkdir "$T/usb1/$F"
 echo 1 > "$T/ign"
 run
 check "a log on the drive's $F folder" 'wait_for 3 "[ -s \"$T/usb1/$F/log1/logcat-001.txt\" ]"'
-check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.3 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
+check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.10 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
 A=$T/logcat.args
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$A"'
 check "tags of finished investigations gone" '! grep -q "MicomAudioService:D\|EngineSound:\|EngineSound.service" "$A"'
@@ -63,7 +63,7 @@ check "camera: its logcat ended mid-log, started again, older lines replayed: no
 echo "$OFF" > "$T/side-emit"
 check "camera off: the app asked for its stacks once" 'wait_for 4 "[ -f \"$T/quits\" ]" && [ "$(grep -c q "$T/quits")" = 1 ]'
 check "camera off: what it added copied to the log folder, the older dump not" 'wait_for 4 "grep -q Camera.release $T/usb1/$F/log1/camera-stack-01.txt" && grep -q "^rear camera off at 11-04 09:10:00.000" "$T/usb1/$F/log1/camera-stack-01.txt" && ! grep -q "earlier ANR" "$T/usb1/$F/log1/camera-stack-01.txt"'
-check "camera off: noted in the log" 'grep -q "camera stack 01: .* bytes" "$T/notes"'
+check "camera off: noted in the log" 'wait_for 4 "grep -q \"camera stack 01: .* bytes\" \"$T/notes\"" '
 sleep 2.2
 printf '%s\n%s\n' "$OFF" "$ON" > "$T/side-emit"
 sleep 2

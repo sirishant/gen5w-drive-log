@@ -1,14 +1,14 @@
 {
   "id": "drive-log-creta",
   "name": "Drive log (Creta)",
-  "version": "1.2.3",
-  "hmgapi": ">=1.0.6",
+  "version": "1.2.10",
+  "hmgapi": ">=2.0.0",
   "authors": [
     "sirishant"
   ],
   "repo": "https://github.com/sirishant/gen5w-drive-log",
   "license": "AGPL-3.0",
-  "description": "Creta Electric India only. The Creta flavour of gen5w-drive-log: projection, cluster, Bluetooth, climate, EV, sound mods and rear camera logs to a USB drive with a creta-drive-logs folder; with no drive, up to 40 MB on the unit (no cluster frames, rear camera button status or modelled engine after 2 minutes in P there), moved to a drive once checked.",
+  "description": "View Drive Log and EV copies, idle progress and pending files. Export Drive Log or eject the log USB while parked. Eject requires a compatible EV copier.",
   "system": {
     "model": [
       "SU2IEV"
@@ -16,19 +16,62 @@
     "region": "IND"
   },
   "usb": [
-    "creta-drive-logs"
+    "creta-drive-logs",
+    "creta-drive-logs-idle"
   ],
   "services": [
     {
       "name": "drive-log",
       "script": "svc/drive-log.sh",
       "user": "root"
+    },
+    {
+      "name": "export",
+      "script": "svc/export.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
+    },
+    {
+      "name": "eject-usb0",
+      "script": "svc/eject.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
+    },
+    {
+      "name": "eject-usb1",
+      "script": "svc/eject.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
+    },
+    {
+      "name": "eject-usb2",
+      "script": "svc/eject.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
     }
   ],
   "vehicle": {
     "read": [
       "hv.ready",
       "gear.park"
+    ]
+  },
+  "apps": [
+    {
+      "apk": "app/DriveLog.apk",
+      "package": "dev.sirishant.drivelog"
+    }
+  ],
+  "provides": {
+    "launcher": [
+      {
+        "package": "dev.sirishant.drivelog",
+        "class": ".ExportActivity"
+      }
     ]
   }
 }

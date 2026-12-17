@@ -5,7 +5,9 @@
 # looking into the same things; use it as a source of tags, and of a flavour_start that does more
 # than log. Copy what you need into your own flavour (AGENTS.md).
 
-VERSION=1.2.3
+VERSION=1.2.10
+DRIVE_STATUS=1
+EV_STATUS_FILE=/data/hmgapi/run/egmp-aa-ev-standalone/offload/ev-status
 # The folder that turns it on (the Creta's own name, so its drives keep working).
 FOLDER=creta-drive-logs
 # Groups, in order (NOTES.md): HMG-API, projection (DiPO, iAP2, Android Auto) and the hotspot; the
@@ -40,6 +42,12 @@ TRACES=${TRACES:-/data/anr/traces.txt}
 cam_snap() {   # $1: the camera-off line's date and time, $2: its number
     sleep "$CAM_DELAY_S"
     [ -f "$W/cam-off" ] || { note "camera stack $2: the camera is on again, not asked"; return 0; }
+    mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null || return 0
+    if [ -s "$W/log-folder" ]; then cam_write "$@"; fi
+    rmdir "$W/cam-writing-$STATUS_BOOT"
+}
+
+cam_write() {
     _cf=
     read -r _cf < "$W/log-folder" 2>/dev/null
     [ -n "$_cf" ] && [ -d "$_cf" ] || return 0
