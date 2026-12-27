@@ -102,7 +102,7 @@ STUB
     printf '#!/bin/sh\necho "$*" >> %s/notes\n' "$T" > "$T/bin/log"
     printf '#!/bin/sh\necho test\n' > "$T/bin/getprop"
     # hmgapid vehicle hv.ready: $T/ign, vehicle gear.park: $T/gear ("0", "1", "hang" or missing: no vehicle service)
-    printf '#!/bin/sh\n%s\nf=ign; [ "$2" = gear.park ] && f=gear\ni=$(cat %s/$f 2>/dev/null)\n[ "$i" = hang ] && exec %s/bin/sleep 100\n[ -n "$i" ] || { echo "the vehicle service is not running (yet)"; exit 69; }\necho "$2 $i"\n' "$H" "$T" "$T" > "$T/bin/hmgapid"
+    printf '#!/bin/sh\n%s\nf=ign; [ "$2" = gear.park ] && f=gear; [ "$2" = ignition ] && f=bcm\ni=$(cat %s/$f 2>/dev/null)\n[ "$i" = hang ] && exec %s/bin/sleep 100\n[ -n "$i" ] || { echo "the vehicle service is not running (yet)"; exit 69; }\necho "$2 $i"\n' "$H" "$T" "$T" > "$T/bin/hmgapid"
     chmod +x "$T/bin/"*
     S=$T/svc/drive-log.sh
     mkdir -p "$T/svc"

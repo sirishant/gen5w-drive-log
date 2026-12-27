@@ -5,8 +5,17 @@
 # looking into the same things; use it as a source of tags, and of a flavour_start that does more
 # than log. Copy what you need into your own flavour (AGENTS.md).
 
-VERSION=1.2.10
+VERSION=1.2.17
 DRIVE_STATUS=1
+COPY_IN_PARK=1
+# Use normal kernel writeback for streaming. Explicit sync remains mandatory for transfer and eject.
+BUFFER_LIVE=1
+# The Creta can lose its gear reading while the head unit is awake in ACC.
+# Require an explicit BCM reading. EV readiness alone is ambiguous.
+flavour_ignition_off() {
+    local reading
+    reading=$(hmgapid vehicle ignition 2>/dev/null) && [ "$reading" = "ignition 0" ]
+}
 EV_STATUS_FILE=/data/hmgapi/run/egmp-aa-ev-standalone/offload/ev-status
 # The folder that turns it on (the Creta's own name, so its drives keep working).
 FOLDER=creta-drive-logs
@@ -16,12 +25,13 @@ FOLDER=creta-drive-logs
 # Battery Watchdog and the body module's 12 V level, Button Mapper, CarPlay EV routing; the Bluetooth manager, GC pauses, skipped
 # frames, the sound settings service; ccNC; the start-up screen; EQ Engine; Engine Sound and N ASS;
 # the rear camera, split screen, mode manager and MICOM audio.
-TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I EvCar:V EvModelSender:V EvLiveData:V EvDriveLog:V ChargeLearn:V RoadLearn:V EvLogUsb:I EvPrecond:V BatteryWatchdog:V BCMService:D ButtonMapper:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I EngineSound.veh:I ASD_CRETA:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I *:S"
+# Daily profile. Use the detailed profile for raw cluster and audio diagnostics.
+TAGS="HMG-API:V DiPO:D iAP2:D Iap2:D IAP2:D hostapd:I dnsmasq:I SoftapController:V Tethering:D WifiStateMachine:D wpa_supplicant:I MicomD:W NAVDUMP:D ClusterService:W NavigationCluster:V GalReceiver:V AAProjection:D CarPlay_:D DipoServiceHandler:D BTCMManager:D BluetoothHfDevice:D MobisExternalCommunicator:I DATCService:D SystemService:D ModeKeyDispatcher:V AndroidRuntime:E ActivityManager:I InputDispatcher:I InputReader:W WindowManager:W ccncVoiceKey:I AudioService:I EvCar:V EvModelSender:V EvRelay:I EvLiveData:V EvDriveLog:V ChargeLearn:V RoadLearn:V EvLogUsb:I EvPrecond:V BatteryWatchdog:V BCMService:D ButtonMapper:V CarPlayEV:V BTCMService:I dalvikvm:D Choreographer:I USMService:V ccncClimate:V ccncCal:V ccncBcm:V ccncUsm:V ccNCHome:V ccncSetup:V ccncVeh:V ccncEv:V ccncSplit:V ccncVol:V ccncSctl:V ccncSeats:V ccncKeys:V ccncStartup:V ccncProfile:V ccncProfiles:V ccncCleanup:V ccncDev:I ccncCarMedia:I ConsentScreen:V EQEngineApp:I EQEngine:I EQECPW:I EQEDrv:I EngineSound.audio:I EngineSound.veh:I ASD_CRETA:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:W ModeManagerService:I MicomAudioService:W *:S"
 # Left out while the car is off (NOTES.md): the cluster's frames, by far the most lines while
 # driving; the rear camera app's surround-view button status (AvmMode, about 70 lines a minute with
 # the screen off: 72% of an overnight charge's log) and N ASS's modelled engine once a second
 # (ASD_CRETA, 13%). Without these two the system's 40 MB lasts about 6 times as long.
-QUIET_OFF="MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V AvmMode:D ASD_CRETA:I"
+QUIET_OFF="MicomD:W NAVDUMP:D ClusterService:W NavigationCluster:V AvmMode:D ASD_CRETA:I"
 
 # The rear camera's thread stacks (CAM_*: off-car tests set them shorter).
 CAM_PKG=com.hkmc.system.app.rearcamera
@@ -29,6 +39,7 @@ CAM_DELAY_S=${CAM_DELAY_S:-1}
 CAM_WAIT_S=${CAM_WAIT_S:-3}
 CAM_GAP_S=${CAM_GAP_S:-20}
 CAM_MAX=${CAM_MAX:-12}
+CAM_STOPS_MAX=${CAM_STOPS_MAX:-48}
 CAM_BYTES_MAX=${CAM_BYTES_MAX:-2097152}
 TRACES=${TRACES:-/data/anr/traces.txt}
 
@@ -63,32 +74,233 @@ cam_write() {
     sleep "$CAM_WAIT_S"
     _s1=$(size_of "$TRACES"); [ -n "$_s1" ] || _s1=0
     _o=$_cf/camera-stack-$2.txt
-    echo "rear camera off at $1 (log time); stacks asked $CAM_DELAY_S s later, pid $_cp; $TRACES grew from $_s0 to $_s1 bytes" > "$_o" || return 0
+    [ ! -e "$_o" ] || return 0
     _g=$((_s1 - _s0))
-    if [ "$_g" -gt 0 ]; then
-        [ "$_g" -gt "$CAM_BYTES_MAX" ] && _g=$CAM_BYTES_MAX
-        dd if="$TRACES" bs=1 skip="$_s0" count="$_g" >> "$_o" 2>/dev/null
+    _stack=$W/camera-section
+    _actual=0
+    if [ "$_g" -gt 0 ] && [ "$_g" -le "$CAM_BYTES_MAX" ] &&
+       dd if="$TRACES" bs=1 skip="$_s0" count="$_g" 2>/dev/null | cam_extract "$_cp" > "$_stack"; then
+        echo "rear camera off at $1 (log time); stacks asked $CAM_DELAY_S s later, pid $_cp" > "$_o" &&
+            cat "$_stack" >> "$_o" && _actual=$(size_of "$_o")
+        if [ "${_actual:-0}" -gt "$(size_of "$_stack")" ] && grep -q "^----- end $_cp -----" "$_o"; then
+            note "camera stack $2: $_actual bytes (rear camera off at $1)"
+        else
+            note "camera stack $2: incomplete copy"
+        fi
     else
-        echo "(nothing added to $TRACES: the stacks may be in the log, tag dalvikvm)" >> "$_o"
+        note "camera stack $2: missing or incomplete target section"
     fi
-    sync
-    note "camera stack $2: $_g bytes (rear camera off at $1)"
+    rm -f "$_stack"
+}
+
+# Binder caller first, then up to 127 peers. Read only names and wait channels.
+# Never signal the service. A zero or missing channel is common on locked kernels.
+cam_thread() {
+    _name=? _wait=?
+    { IFS= read -r _name < "$1/comm"; } 2>/dev/null
+    { IFS= read -r _wait < "$1/wchan"; } 2>/dev/null
+    echo "$2 tid=${1##*/} name=${_name:-?} wait=${_wait:-?}"
+}
+
+# Keep only the marker and a validated kernel timestamp, never the raw ring.
+cam_display() {
+    dmesg 2>/dev/null | grep 'direct_display_if_' | (
+        set --
+        while IFS= read -r _line; do
+            case $_line in
+                *direct_display_if_start*) _edge=start ;;
+                *direct_display_if_stop*) _edge=stop ;;
+                *) continue ;;
+            esac
+            _ts=${_line#*\[}; _ts=${_ts%%\]*}
+            case $_ts in ''|*[!0-9.\ ]*) _ts=? ;; esac
+            [ "$#" -lt 32 ] || shift
+            set -- "$@" "kernel [$_ts] direct_display_if_$_edge"
+        done
+        [ "$#" -gt 0 ] || echo "kernel markers unavailable or absent"
+        for _marker do echo "$_marker"; done
+    )
+}
+
+# Only emit known component classes. Do not copy window titles, focus IDs,
+# spoken text, media metadata or a raw dumpsys listing into the log.
+component_role() {
+    case "$1" in
+        *com.hkmc.system.app.rearcamera*|*AvmCamera*) _role=camera ;;
+        *com.google.android.projection.sink*) _role=aa ;;
+        *com.daudio.app.dipo*) _role=carplay ;;
+        *dev.ccnc.voice*) _role=voice ;;
+        *dev.ccnc.home*) _role=home ;;
+        *com.hkmc.av.app.radiodrm*) _role=radio ;;
+        *) _role=other ;;
+    esac
+}
+
+# During a slow close only. KitKat dump formats differ. Never infer an empty
+# queue from missing data. The caller runs in a worker outside the watch loop.
+input_snapshot() {
+    dumpsys input 2>/dev/null | grep -E 'Focused(Window|Application):|InboundQueue:|PendingEvent:|DispatchFrozen:|WaitQueue:' | (
+        _found=0
+        while read -r _field _value; do
+            case "$_field" in
+                FocusedWindow:|FocusedApplication:)
+                    component_role "$_value"
+                    echo "input $_field $_role" ;;
+                DispatchFrozen:)
+                    case "$_value" in true|false|0|1) echo "input frozen=$_value" ;; *) continue ;; esac ;;
+                PendingEvent:)
+                    case "$_value" in
+                        *KeyEvent*) _kind=key ;;
+                        *MotionEvent*) _kind=motion ;;
+                        '<none>'|'<empty>') _kind=none ;;
+                        *) _kind=unknown ;;
+                    esac
+                    echo "input pending=$_kind" ;;
+                InboundQueue:|WaitQueue:)
+                    case "$_value" in '<empty>') continue ;; esac
+                    _count=${_value%% *}
+                    case "$_count" in ''|*[!0-9]*) _count=nonempty_or_unknown ;; esac
+                    echo "input $_field $_count" ;;
+                *) continue ;;
+            esac
+            _found=$((_found + 1))
+            [ "$_found" -lt 12 ] || break
+        done
+        [ "$_found" -gt 0 ] || echo "input snapshot unavailable"
+    )
+}
+
+# These tags can contain private details. Reduce to a bounded set of labels
+# with original logcat time, even while USB logging waits for an idle drive.
+button_context() {
+    case "$1 $2" in
+        "ccncVoice: voice blocked: rear camera"*) _event=voice_camera_block ;;
+        "ccncVoice: voice blocked: call"*|"ccncVoice: voice button ignored: call"*) _event=voice_call_block ;;
+        "ccncVoice: voice button again"*) _event=voice_repeat ;;
+        "ccncVoice: closed") _event=voice_closed ;;
+        "ccncVoice: car audio: "*) _event=voice_audio ;;
+        "AudioService: "*| "MediaFocusControl: "*|"AudioFocus: "*|"MediaButtonReceiver: "*)
+            case "$2" in
+                *abandonAudioFocus*) _event=focus_abandon ;;
+                *requestAudioFocus*) _event=focus_request ;;
+                *dispatchMediaKeyEvent*|*dispatchMediaKey*|*sendMediaKeyEvent*)
+                    case "$2" in
+                        *KEYCODE_MEDIA_PLAY_PAUSE*|*keyCode=85,*) _event=toggle ;;
+                        *KEYCODE_MEDIA_PAUSE*|*keyCode=127,*) _event=pause ;;
+                        *KEYCODE_MEDIA_PLAY*|*keyCode=126,*) _event=play ;;
+                        *) return ;;
+                    esac ;;
+                *) return ;;
+            esac ;;
+        *) return ;;
+    esac
+    component_role "$2"
+    case "$1" in ccncVoice:) _role=voice ;; esac
+    log -t HMG-API "[$ID] button-context $_d $_t $_event $_role" >/dev/null 2>&1
+    _events=$((_events + 1))
+    [ "$_events" -ne 512 ] || note "button-context limit reached"
+}
+
+cam_pending() {
+    [ -f "$W/cam-stop" ] && read -r _active < "$W/cam-stop" && [ "$_active" = "$1" ] &&
+        read -r _where < "$W/log-folder" && [ "$_where" = "$2" ]
+}
+
+cam_hold() {
+    # $1 unique stop token, $2 PID, $3 TID, $4 log time, $5 USB log directory
+    _tasks=${CAM_PROC:-/proc}/$2/task
+    _tmp=$W/hold-$1
+    for _round in 1 2; do
+        sleep "${CAM_SAMPLE_S:-1}"
+        cam_pending "$1" "$5" || break
+        read -r _up _rest < /proc/uptime
+        {
+            echo "stop $4 service=$2 caller=$3 sample=$_round uptime=$_up"
+            cam_thread "$_tasks/$3" caller
+            _left=127
+            for _task in "$_tasks"/*; do
+                [ -d "$_task" ] && [ "$_task" != "$_tasks/$3" ] || continue
+                cam_thread "$_task" peer
+                _left=$((_left - 1))
+                [ "$_left" -gt 0 ] || { echo "thread limit"; break; }
+            done
+            if [ "$_round" = 1 ]; then
+                cam_display
+            else
+                input_snapshot
+            fi
+        } >> "$_tmp"
+    done
+    if [ -s "$_tmp" ]; then
+        # The existing eject interlock is also used by the app stack writer.
+        for _try in 1 2 3 4 5 6; do
+            if mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null; then
+                _dest=$5/camera-hold-$1.txt
+                if read -r _where < "$W/log-folder" && [ "$_where" = "$5" ] && [ ! -e "$_dest" ]; then
+                    cp "$_tmp" "$_dest" && same "$_tmp" "$_dest" || note "camera hold $1: incomplete copy"
+                fi
+                rmdir "$W/cam-writing-$STATUS_BOOT"
+                break
+            fi
+            sleep 1
+        done
+        rm -f "$_tmp"
+    fi
+}
+
+# A concurrent ANR can replace the trace file. Publish only a complete target section.
+cam_extract() {
+    _state=seek
+    while IFS= read -r _line; do
+        case "$_line" in
+            "----- pid $1 at "*) [ "$_state" != target ] || return 1; _header=$_line; _state=pid ;;
+            "----- pid "*) [ "$_state" != target ] || return 1; _state=seek ;;
+            "Cmd line: $CAM_PKG")
+                if [ "$_state" = pid ]; then echo "$_header"; _state=target; fi ;;
+            "Cmd line: "*) [ "$_state" != target ] || return 1; _state=seek ;;
+            "----- end $1 -----")
+                if [ "$_state" = target ]; then echo "$_line"; return 0; fi
+                _state=seek ;;
+            "----- end "*) _state=seek ;;
+        esac
+        case $_state in target) echo "$_line" ;; esac
+    done
+    return 1
 }
 
 cam_watch() {
+    _seq=0
+    note "capture: buttons-v2 and camera waits enabled"
     while :; do
         read -r _u0 _x < /proc/uptime
         _tok="camera watch $$ $_u0"
         log -t HMG-API "[$ID] $_tok" >/dev/null 2>&1
-        logcat -v threadtime -s HMG-API:I DATCService:D 2>/dev/null | {
-            _seen= _k=0 _last=-100000
+        logcat -v threadtime -s HMG-API:I DATCService:D TCC_RearCamera_HAL:D RearCamera-JNI:D ccncVoice:I AudioService:D MediaFocusControl:I AudioFocus:I MediaButtonReceiver:I 2>/dev/null | {
+            _events=0 _seen= _k=0 _last=-100000 _holds=0
+            rm -f "$W/cam-stop"
             while read -r _d _t _p _i _v _g _r; do
                 if [ -z "$_seen" ]; then
                     case "$_r" in *"$_tok"*) _seen=1 ;; esac
                     continue
                 fi
-                case "$_r" in
-                    *"onRearViewStatusChanged : true"*) rm -f "$W/cam-off" ;;
+                case "$_g" in
+                    ccncVoice:|AudioService:|MediaFocusControl:|AudioFocus:|MediaButtonReceiver:)
+                        if [ "$_events" -lt 512 ]; then button_context "$_g" "$_r"; fi
+                        continue ;;
+                esac
+                case "$_g $_r" in
+                    "RearCamera-JNI: release camera"*) rm -f "$W/cam-stop" ;;
+                    "TCC_RearCamera_HAL: disableMsgType = 4112")
+                        rm -f "$W/cam-stop"
+                        case $_p:$_i in *[!0-9:]*|:*|*:) continue ;; esac
+                        [ "$_holds" -lt "$CAM_STOPS_MAX" ] && [ -s "$W/log-folder" ] || continue
+                        read -r _folder < "$W/log-folder" || continue
+                        _seq=$((_seq + 1))
+                        echo "$_seq" > "$W/cam-stop"
+                        _holds=$((_holds + 1))
+                        cam_hold "$_seq" "$_p" "$_i" "$_d $_t" "$_folder" &
+                        ;;
+                    *"onRearViewStatusChanged : true"*) rm -f "$W/cam-off" "$W/cam-stop" ;;
                     *"onRearViewStatusChanged : false"*)
                         : > "$W/cam-off"
                         [ "$_k" -lt "$CAM_MAX" ] || continue

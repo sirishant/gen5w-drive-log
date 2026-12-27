@@ -33,13 +33,15 @@
 # The variables below with a default can be set by the flavour or for off-car tests.
 export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
 umask 077
-ENGINE_VERSION=2.1.8
+ENGINE_VERSION=2.1.11
 ID=${HMGAPI_MOD:-drive-log}
 case "$0" in */*) HERE=${0%/*} ;; *) HERE=. ;; esac
 # The flavour may replace this: it runs once, in the background, when the service starts.
 flavour_start() { :; }
+flavour_ignition_off() { return 1; }
 . "$HERE/flavour.sh"
 . "$HERE/usb-idle.sh"
+[ -z "$EV_STATUS_FILE" ] || USB_IDLE_PEER=${EV_STATUS_FILE%/*}
 FOLDER=${FOLDER:-drive-logs}
 # Prefer the public view. Some head units expose the marker only on the vold mount.
 # folder returns one path, so aliases never start a second writer.
@@ -501,6 +503,9 @@ drive_status() {
                 if [ -s "$W/retry-at" ] && read -r target end < "$W/retry-at" &&
                         [ "$target" = "$R" ] && [ "$end" -gt "$UP" ]; then
                     retry=$((end - UP)) kind=RETRY
+                elif [ -f "$W/copy-park" ] && read -r target < "$W/copy-park" &&
+                        [ "$target" = "$R" ] && kill -0 "$M" 2>/dev/null; then
+                    kind=PARK_WAIT
                 elif ! kill -0 "$M" 2>/dev/null; then
                     kind=LIVE_BLOCKED
                 fi
@@ -508,6 +513,49 @@ drive_status() {
     esac
     peer_status
     echo "DL1 $UP $kind $STATUS_SLOT $waited $USB_IDLE_S $pending $last $retry $STATUS_BOOT $STATUS_EV"
+}
+
+# Run on the transfer worker only. A busy vehicle service must never
+# stall live capture. Recheck the mount and receipt after waiting.
+copy_ready() {
+    [ "$COPY_IN_PARK" = 1 ] || return 0
+    local answer paused= reason
+    while :; do
+        reason=
+        if answer=$(hmgapid vehicle gear.park 2>/dev/null) && [ "$answer" = "gear.park 1" ]; then
+            reason=Park
+        elif flavour_ignition_off; then
+            reason="ignition off"
+        fi
+        if [ -n "$reason" ]; then
+            if [ -n "$paused" ]; then
+                rm -f "$W/copy-park"
+                note "backlog: $reason confirmed, resuming"
+            fi
+            return 0
+        fi
+        if [ -z "$paused" ]; then
+            paused=1
+            echo "$R" > "$W/copy-park"
+            note "backlog: waiting for Park or ignition off, live capture continues"
+        fi
+        sleep "$POLL_S" || return 1
+        [ -d "$R" ] && usb_idle "${DRV%/*}" || return 1
+    done
+}
+
+# Use uptime to correlate slow flushes with the kernel's camera timestamps.
+drive_sync() {
+    [ "$COPY_IN_PARK" = 1 ] || { sync; return $?; }
+    local start end unused result
+    read -r start unused < /proc/uptime
+    sync
+    result=$?
+    read -r end unused < /proc/uptime
+    if [ "${end%%.*}" != "${start%%.*}" ] || [ "$1" = backlog ] || [ "$result" != 0 ]; then
+        note "sync $1 uptime $start to $end result $result"
+    fi
+    return "$result"
 }
 
 # runs in the background while the drive log runs; the system's copy is deleted only after a check
@@ -519,6 +567,7 @@ move_all() {
         _mx=$_mr/FROM-SYSTEM.txt
         for _mf in "$_mp"/logcat-*.txt; do
             [ -f "$_mf" ] || continue
+            copy_ready || return 1
             [ -d "$_mr" ] || return 1
             if low "$DRV" 300; then
                 return 2   # retry the space check without writing to a full drive
@@ -538,7 +587,7 @@ move_all() {
             fi
             # Even a byte-identical destination can be cached after a failed flush.
             # Require a successful sync and comparison on this pass before unlinking.
-            if ! sync; then
+            if ! drive_sync backlog; then
                 note "USB sync failed: stopped copying, remaining logs stay on the system"
                 return 2
             fi
@@ -585,7 +634,10 @@ move_pending() {
         case $_rc in
             0)
                 if [ -z "$_announced" ] && [ -n "$USB_ID" ] && read -r _boot < /proc/sys/kernel/random/boot_id; then
-                    echo "$USB_ID $_boot $$" > "$W/usb-ready"
+                    usb_publish "${DRV%/*}"
+                    # Marker for the eject handshake. Legacy readers must not treat
+                    # this as permission to start copying on a manual request.
+                    echo "$USB_ID $_boot $$ local" > "$W/usb-ready"
                     _announced=1
                 fi
                 [ "$_mbad" -gt 0 ] || return 0 ;;
@@ -662,11 +714,12 @@ session() {
     [ $MODE = data ] && trim "$MAX" -
     segf "$R" 1
     start_logcat "$SEGF"
-    sync
+    [ "$BUFFER_LIVE" = 1 ] || sync
     if [ $MODE = drive ]; then
         echo "$R" > "$W/log-folder"   # for the flavour: the drive log being written
         toast "Drive log running"
         [ "$DRIVE_STATUS" != 1 ] || rm -f "$W/retry-at"
+        rm -f "$W/copy-park"
         move_pending &
         M=$!
     fi
@@ -675,16 +728,17 @@ session() {
     while :; do
         if [ "$MODE" = drive ]; then drive_status drive; else drive_status "$STATUS_KIND"; fi
         sleep "$POLL_S"
-        # sync flushes every mounted filesystem, including the USB installer.
-        # While buffering internally coalesce flushes without delaying idle checks.
-        # Keep per-file sync before verification and normal USB flush frequency.
-        if [ "$MODE" = drive ]; then
-            sync
-        else
-            tick
-            if [ "$UP" -ge "$DATA_FLUSH_AT" ]; then
-                sync
-                DATA_FLUSH_AT=$((UP + 15))
+        # Global sync also stalls camera teardown. Creta streams use kernel writeback.
+        # Keep sync for verified transfers, explicit eject and closing the session.
+        if [ "$BUFFER_LIVE" != 1 ]; then
+            if [ "$MODE" = drive ]; then
+                drive_sync live
+            else
+                tick
+                if [ "$UP" -ge "$DATA_FLUSH_AT" ]; then
+                    sync
+                    DATA_FLUSH_AT=$((UP + 15))
+                fi
             fi
         fi
         if [ ! -d "$R" ]; then WHY=gone; break; fi

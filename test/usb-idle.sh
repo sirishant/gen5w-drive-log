@@ -4,8 +4,8 @@ cd "$(dirname "$0")"
 . "${1:-../drive-log/svc/usb-idle.sh}"
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
-USB_PROC=$D/proc USB_SYS=$D/sys USB_DRIVE_PEER=$D/peer
-mkdir -p "$USB_PROC/self" "$USB_SYS/dev/block/8:1" "$USB_DRIVE_PEER" "$USB_PROC/sys/kernel/random"
+USB_PROC=$D/proc USB_SYS=$D/sys USB_IDLE_PEER=$D/peer
+mkdir -p "$USB_PROC/self" "$USB_SYS/dev/block/8:1" "$USB_IDLE_PEER" "$USB_PROC/sys/kernel/random"
 echo boot1 > "$USB_PROC/sys/kernel/random/boot_id"
 mountusb() {
   echo "$1 1 8:1 / /mnt/media_rw/usb0 $2 - vfat /dev/block/vold/8:1 rw" > "$USB_PROC/self/mountinfo"
@@ -37,9 +37,12 @@ mountusb 12 ro
 sample 383 12 3 0 wait
 mountusb 13 rw
 sample 384 12 3 0 wait
-echo "$USB_ID wrong $$" > "$USB_DRIVE_PEER/usb-ready"
+mkdir -p "$USB_PROC/$$"
+cp "/proc/$$/stat" "$USB_PROC/$$/stat"
+usb_birth $$
+echo "$USB_ID wrong $$ $USB_BIRTH 180" > "$USB_IDLE_PEER/idle-usb0"
 sample 385 12 3 0 wait
-echo "$USB_ID boot1 $$" > "$USB_DRIVE_PEER/usb-ready"
+echo "$USB_ID boot1 $$ $USB_BIRTH 180" > "$USB_IDLE_PEER/idle-usb0"
 sample 386 12 4 0 open
 mountusb 14 rw
 sample 390 12 4 0 wait

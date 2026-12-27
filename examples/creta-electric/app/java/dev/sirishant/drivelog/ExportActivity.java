@@ -25,7 +25,9 @@ public final class ExportActivity extends Activity {
             AQUA=0xff61e0ca, BLUE=0xff90caff, AMBER=0xffffcc79, LINE=0xff324559;
     private float scale;
     private TextView heading, hint, result, age;
-    private Button export, remove;
+    private Button export, remove, setup;
+    private volatile String setupService;
+    private android.app.AlertDialog setupDialog;
     private volatile boolean ejecting;
     private volatile String target;
     private String safePort;
@@ -46,6 +48,10 @@ public final class ExportActivity extends Activity {
             if (i.getData()==null || snapshot==null || isInitialStickyBroadcast()) return;
             String path=i.getData().getPath();
             if (path==null || !path.matches("/(storage|mnt/media_rw)/usb[012]")) return;
+            if (setupService!=null) {
+                invalidated=true;
+                if (setupDialog!=null) setupDialog.cancel();
+            }
             String slot=path.substring(path.lastIndexOf('/')+1);
             if (slot.equals(target) && !Intent.ACTION_MEDIA_EJECT.equals(i.getAction()) &&
                     !Intent.ACTION_MEDIA_UNMOUNTED.equals(i.getAction())) {
@@ -121,6 +127,7 @@ public final class ExportActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
         scale=Math.min(dm.widthPixels/1200f,dm.heightPixels/480f);
         ScrollView scroll=new ScrollView(this);
@@ -129,6 +136,11 @@ public final class ExportActivity extends Activity {
         LinearLayout top=box(false);
         top.addView(label("Drive Log",34,WHITE,true),flex());
         age=label("Checking services…",20,SUB,false); age.setPadding(0,0,px(24),0); top.addView(age);
+        setup=action("Set up USB",false);
+        setup.setOnClickListener(v->beginSetup(null));
+        LinearLayout.LayoutParams setupParams=new LinearLayout.LayoutParams(px(190),px(58));
+        setupParams.rightMargin=px(12);
+        top.addView(setup,setupParams);
         Button back=action("Back",false); back.setOnClickListener(v->finish());
         top.addView(back,px(144),px(58)); page.addView(top);
         LinearLayout cards=box(false); cards.setPadding(0,px(14),0,px(16));
@@ -163,6 +175,7 @@ public final class ExportActivity extends Activity {
         worker.post(poll);
     }
     @Override protected void onPause() {
+        if (setupDialog!=null) setupDialog.cancel();
         visible=false; safeUntil=0; invalidated=true; unregisterReceiver(media); worker.removeCallbacks(poll); super.onPause();
     }
     @Override protected void onDestroy() { thread.quit(); super.onDestroy(); }
@@ -194,6 +207,7 @@ public final class ExportActivity extends Activity {
                 s.armed() && noEv?"Eject needs an EV copier status. Check EV Routing in HMG-API.":
                 "Last verified copy covers saved files on any USB. Live writes are separate.");
         boolean allow=!busy && !safe && !eject.pending(now) && eject.fresh(s.sampled) && now/1000-s.sampled<=20;
+        setup.setEnabled(!busy && !safe && !eject.pending(now));
         export.setEnabled(allow && s.canExport());
         remove.setEnabled(allow && s.canEject());
     }
@@ -211,7 +225,8 @@ public final class ExportActivity extends Activity {
                 String line=Snapshot.lastLine(api.serviceLog("drive-log"),"DL1 ");
                 Snapshot current=session.read(line,boot,SystemClock.elapsedRealtime()/1000);
                 if (busy && deadline!=0) {
-                    if (ejecting) pollEject(api); else pollExport(api);
+                    if (setupService!=null) pollSetup(api);
+                    else if (ejecting) pollEject(api); else pollExport(api);
                 }
                 show(current);
             } catch(Exception e) {
@@ -228,6 +243,69 @@ public final class ExportActivity extends Activity {
     }
     private String previous;
     private volatile long deadline;
+    private String setupLine(HmgApi api,String service) throws Exception {
+        return Snapshot.lastLine(api.call("service-log",service).text,"SETUP ");
+    }
+    private void beginSetup(String preview) {
+        if (preview==null) {
+            if (!visible || busy || !setup.isEnabled()) return;
+            invalidated=false; ejecting=false; target=null;
+        }
+        deadline=0; busy=true;
+        setupService=preview==null?"check-usb":"setup-usb";
+        render(snapshot);
+        result.setText(preview==null?"Checking Park and USB…":"Preparing log folders…");
+        worker.post(()->{
+            try {
+                HmgApi api=HmgApi.connect().timeout(4000);
+                previous=setupLine(api,setupService);
+                if ((preview!=null && !preview.equals(setupLine(api,"check-usb"))) || invalidated || !visible) {
+                    finishExport("USB setup expired. Check the drive and try again."); return;
+                }
+                api.startService(setupService);
+                deadline=SystemClock.elapsedRealtime()+20000;
+            } catch(Exception e) { finishExport("Setup unconfirmed. Check HMG-API."); }
+            worker.removeCallbacks(poll);
+            if (visible) worker.postDelayed(poll,500);
+        });
+    }
+    private void pollSetup(HmgApi api) throws Exception {
+        if (SystemClock.elapsedRealtime()>deadline) {
+            finishExport("Setup timed out. Keep USB connected and check the folders."); return;
+        }
+        String line=setupLine(api,setupService);
+        if (line.isEmpty() || line.equals(previous)) return;
+        String[] fields=line.split(" ");
+        if (fields.length!=4) return;
+        deadline=0;
+        if (invalidated) { finishExport("Setup interrupted. Recheck the drive."); return; }
+        switch(fields[3]) {
+            case "READY":
+                if (!"check-usb".equals(setupService) || !fields[2].matches("usb[012]")) break;
+                runOnUiThread(()->{
+                    if (!visible || invalidated) { finishExport("Setup cancelled."); return; }
+                    setupDialog=new android.app.AlertDialog.Builder(this)
+                            .setTitle("Set up "+fields[2].toUpperCase(Locale.US)+" for logging?")
+                            .setMessage("Create missing Drive Log and EV folders? Both loggers can copy automatically after USB idle. Existing files are kept.")
+                            .setNegativeButton("Cancel",(dialog,which)->finishExport("Setup cancelled."))
+                            .setOnCancelListener(dialog->finishExport("Setup cancelled."))
+                            .setPositiveButton("Create folders",(dialog,which)->beginSetup(line)).show();
+                    setupDialog.setOnDismissListener(dialog->setupDialog=null);
+                    android.app.AlertDialog shown=setupDialog;
+                    setup.postDelayed(()->{ if (setupDialog==shown) shown.cancel(); },25000);
+                });
+                return;
+            case "DONE": finishExport("Log folders ready. Wait for both loggers to detect the USB."); return;
+            case "EXISTS": finishExport("Both idle logging folders already exist."); return;
+            case "PARK": finishExport("Setup needs Park. Check P and try again."); return;
+            case "BUSY": finishExport("Finish updates or eject before setting up a USB."); return;
+            case "MULTIPLE": finishExport("Connect only the drive you want to set up."); return;
+            case "CONFLICT": finishExport("Check for conflicting files or non-idle log folders."); return;
+            case "MOUNT": finishExport("Connect one writable FAT32 USB and try again."); return;
+            case "CHANGED": finishExport("USB changed or confirmation expired. Retry in 30 seconds."); return;
+        }
+        finishExport("Setup incomplete. Check USB space and the log folders.");
+    }
     private void startExport() {
         if (busy || !snapshot.canExport() || !visible) return;
         begin(false);
@@ -259,6 +337,7 @@ public final class ExportActivity extends Activity {
         });
     }
     private void finishExport(String text) {
+        setupService=null;
         busy=false;
         runOnUiThread(()->{ if (!isDestroyed()) {
             feedback=text; until=SystemClock.elapsedRealtime()+15000;
@@ -312,7 +391,7 @@ public final class ExportActivity extends Activity {
             case "WAITING": runOnUiThread(()->result.setText("Waiting for Drive Log to switch to USB…")); break;
             case "COPYING": runOnUiThread(()->result.setText("Copying and verifying buffered files…")); break;
             case "PARK": finishExport("Park could not be confirmed. Check P and try again."); break;
-            case "NO_USB": finishExport("Connect a USB with the creta-drive-logs-idle folder."); break;
+            case "NO_USB": finishExport("Connect a logging drive or tap Set up USB."); break;
             case "MOUNT": finishExport("USB changed. Check the connection and try again."); break;
             case "LOGGER": finishExport("Check the logger and allow 300 MB free on USB."); break;
             case "PENDING": finishExport("Export not confirmed. Leave USB connected for retries."); break;

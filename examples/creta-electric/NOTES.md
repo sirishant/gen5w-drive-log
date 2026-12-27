@@ -1,5 +1,12 @@
 # Creta Electric flavour: what it logged and why
 
+**Private daily build 1.2.17** keeps warnings and errors for MicomD, MicomAudioService,
+ClusterService and SplitScreen while the corresponding tags are active. The historical
+diagnostic levels below describe the detailed profile. Android Auto touch and navigation
+events, camera diagnostics, the ignition quiet period and verified log transfers are retained.
+Use the earlier source for detailed cluster or audio investigations. Use a new version for
+any subsequent release once installation is confirmed.
+
 The flavour in `flavour.sh` is the one this logger was built for, over October to December 2026,
 on a Hyundai Creta Electric (India, `SU2IEV`) running head unit software 260430 and then 260902,
 with HMG-API and a set of projection, cluster, climate, EV and sound mods. Each group of tags
@@ -114,3 +121,56 @@ or expires if the volume remains mounted. A successful eject needs unplug and re
 Off-car checks include sh test/dashboard.sh and sh test/eject.sh. Set EV_SCRIPT to the companion
 offload.sh path for the two-writer test. The volume controller is simulated. Confirm the actual
 vold response format, rendering and media events on a parked unit before relying on this feature.
+
+### 1.2.12 camera hold diagnostics
+
+With an active USB log, watch up to 48 stock HAL disableMsgType 4112 transitions per watcher session. A JNI release, new stop or camera re-entry cancels outstanding sampling. During a hold, camera-hold-N.txt records the caller and up to 127 peers from the service PID's task directory after one second, and again one second after the first collection. Compare wait channels with the stop and release in logcat. Missing or zero wait channels are inconclusive. The first sample includes up to 32 recent direct_display_if_start/stop markers, if readable, with kernel time and sample uptime for alignment. No clearing of the kernel log and no signals to the service. The independent camera app stack collector keeps its existing limits, verifies the target PID, package and end marker, and logs a warning for missing or truncated stacks. InputDispatcher, WindowManager and AudioService help link input timeouts and media changes.
+
+The launcher APK stays at 1.2.11. The mod version in HMG-API and info.txt is 1.2.12. Validate the additional tags, marker visibility, thread names and wait channels on the vehicle. Inspect logs for private information before sharing.
+
+### 1.2.12 pending build with button diagnostics
+
+The service startup marker is `capture: buttons-v2 and camera waits enabled`. Voice key routing, InputReader warnings and existing MICOM, ModeKeyDispatcher, HMG-API, AAProjection, CarPlay, source and camera tags are in the main stream. A side reader records at most 512 button-context labels per watcher session, including any available focus request, abandon, media dispatch and selected voice lifecycle events. Each carries the original log time. The component label indicates a matching name in the event, not necessarily the owner of focus. The side reader skips unrecognized messages, transcripts and metadata. Availability depends on the firmware's log levels. Check private information before sharing any raw log.
+
+During the second sample of a slow USB camera close the worker reads dumpsys input. It keeps up to 12 focus, pending-event type and queue summaries. No raw titles, input text or coordinates are copied. An unavailable snapshot is inconclusive. During the initial USB idle wait the normal logcat stream is buffered internally, but extra camera files require active USB capture. Camera state transitions alone do not identify a physical button press.
+
+Run `python3 button_timeline.py /path/to/log27 > timeline.csv` on the computer for each trip. Use the file and line references for context. A short Mute interval is flagged for review only when there is no intervening logged MICOM down. Check for a pause, repeated playing reports, an automatic unmute and a subsequent play. For Tune compare device 3 TUNE_ENTER down/up, the projection request, then the playback report. For Voice compare the PTT binding, AV and focus changes, and MediaGate. For camera compare gear, HAL stop, camera-hold and stack files, JNI release, UI latency, cancelled releases and AA restart. Time proximity alone does not establish a cause.
+
+### 1.2.13 fullscreen dashboard
+
+Hide the system status bar while Drive Log is open. The dashboard retains Back,
+Export Drive Log and Eject USB. When saving internally, offer USB setup.
+On a parked unit check that Back returns to the launcher with the normal status bar,
+and that reopening the dashboard after a screen change still hides it.
+
+With the car in P, connect one writable FAT32 drive and tap **Set up USB**.
+Verify the port, then tap **Create folders** within 25 seconds. The preview
+does not write to USB. The confirmation checks Park, boot and mount identity
+again before each creation. It creates only missing `creta-drive-logs-idle` and
+`egmp-aa-ev-logs-idle` directories. A failure after the first creation can
+leave that directory in place. Retry after correcting the error. Existing
+non-idle logging folders or conflicting files block setup. No format, repair
+or forced copy is performed. Allow both loggers time to detect the folders
+and complete their idle checks. Wait for eject confirmation before removal.
+
+Run `sh test/setup.sh` for mount and folder fixtures. On the car, verify that
+Cancel leaves a blank USB unchanged, then confirm setup, check both idle
+states and verify both copies before ejecting.
+
+### 1.2.14 buffered transfers
+
+On 22 December 2026 two slow camera stops sampled sync_inodes_sb while the
+logger was clearing 22 buffered files out of Park. The idle timer measures
+USB activity, not vehicle state. Before each saved file, the transfer worker requires gear.park 1 or ignition 0.
+Accessory mode counts as ignition off. Missing signals alone cannot start a transfer. The worker finishes a
+file already in progress, including its sync and verification. The dashboard
+shows Waiting for P or ignition off while live logging continues. A separate EV
+copier has its own transfer rules. Allow the backlog to finish before
+ejecting. Look for sync backlog and sync live timestamps in the HMG-API tag
+and compare them with camera-hold samples in kernel uptime seconds.
+
+1.2.15 uses normal kernel writeback during live recording. It removes the five-second
+USB sync and 15-second internal sync. Files are still flushed before verifying
+backlog transfers, closing the session and ejecting. Use Eject USB. Abrupt power
+loss or unplugging can lose recent data. Camera release can still wait on writeback
+from the kernel, the camera or other processes.

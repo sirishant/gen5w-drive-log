@@ -40,8 +40,46 @@ usb_measure() {
     USB_BUSY=$busy
 }
 
+# Publish only a measured idle session, after initial copying. A fresh
+# service may join a live peer on the same mount, never a manual override.
+# Keep these records in root-only run storage, off the USB.
+usb_birth() {
+    local line
+    read -r line < "$USB_PROC/$1/stat" || return 1
+    # Strip through the final ')' of comm. Start time is field 22.
+    set -- ${line##*) }
+    case "$1" in Z|X|'') return 1 ;; esac
+    shift 19 || return 1
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    USB_BIRTH=$1
+}
+
+usb_publish() {
+    local slot=${1##*/} state boot file entry old
+    [ -n "$HMGAPI_DATA" ] && [ "$USB_IDLE_S" != 0 ] || return 0
+    case "$slot" in usb0) state=$USB0 ;; usb1) state=$USB1 ;; usb2) state=$USB2 ;; *) return 0 ;; esac
+    case "$state" in "$USB_ID "*' open') ;; *) return 0 ;; esac
+    read -r boot < "$USB_PROC/sys/kernel/random/boot_id" && [ -n "$boot" ] || return 0
+    usb_birth $$ || return 0
+    file=$HMGAPI_DATA/idle-$slot
+    entry="$USB_ID $boot $$ $USB_BIRTH $USB_IDLE_S"
+    if [ -r "$file" ] && read -r old < "$file" && [ "$old" = "$entry" ]; then return 0; fi
+    (umask 077; echo "$entry" > "$file.new") && mv "$file.new" "$file" || return 0
+}
+
+usb_peer() {
+    local file=$USB_IDLE_PEER/idle-$1 id boot pid born duration extra here
+    [ -n "$USB_IDLE_PEER" ] && [ -r "$file" ] && [ "$USB_BUSY" = 0 ] || return 1
+    read -r id boot pid born duration extra < "$file" && [ -z "$extra" ] &&
+        [ "$id" = "$USB_ID" ] && [ "$duration" = "$USB_IDLE_S" ] &&
+        read -r here < "$USB_PROC/sys/kernel/random/boot_id" &&
+        [ -n "$here" ] && [ "$boot" = "$here" ] || return 1
+    case "$pid" in ''|0*|*[!0-9]*) return 1 ;; esac
+    usb_birth "$pid" 2>/dev/null && [ "$USB_BIRTH" = "$born" ]
+}
+
 usb_idle() {
-    local slot=${1##*/} state prev io start last gate peer pID pBoot pPid boot
+    local slot=${1##*/} state prev io start last gate
     USB_WAITED=0 USB_WAITING=
     [ "$USB_IDLE_S" = 0 ] && return 0
     case "$slot" in
@@ -57,7 +95,7 @@ $state
 END_STATE
     if [ "$prev" != "$USB_ID" ] || [ "$USB_NOW" -lt "$last" ]; then
         start=$USB_NOW gate=wait
-    elif [ "$gate" = open ]; then
+    elif [ "$gate" = open ] || [ "$gate" = manual ]; then
         return 0
     elif [ "$io" != "$USB_IO" ] || [ "$USB_BUSY" != 0 ] || [ $((USB_NOW - last)) -gt 45 ]; then
         start=$USB_NOW
@@ -71,23 +109,14 @@ END_STATE
            read -r this_boot < "$USB_PROC/sys/kernel/random/boot_id" &&
            [ "$boot_id" = "$this_boot" ] && [ "$wanted" = "$USB_ID" ] &&
            [ "$USB_NOW" -le "$until_time" ] && [ "$until_time" -le $((USB_NOW + 20)) ]; then
-            gate=open
+            gate=manual
             rm -f "$2"
         fi
     fi
-    # Drive Log writes continuously once it has observed a full idle interval.
-    # The EV copier may join that session after its initial backfill completes.
-    peer=${USB_DRIVE_PEER:-}
-    if [ -n "$peer" ] && [ -r "$peer/usb-ready" ]; then
-        if read -r pID pBoot pPid < "$peer/usb-ready" &&
-           read -r boot < "$USB_PROC/sys/kernel/random/boot_id" &&
-           [ "$pID" = "$USB_ID" ] && [ -n "$boot" ] && [ "$pBoot" = "$boot" ]; then
-            case "$pPid" in ''|*[!0-9]*) ;; *) kill -0 "$pPid" 2>/dev/null && gate=open ;; esac
-        fi
-    fi
+    if [ "$gate" = wait ] && usb_peer "$slot"; then gate=open; fi
     state="$USB_ID $USB_IO $start $USB_NOW $gate"
     case "$slot" in usb0) USB0=$state ;; usb1) USB1=$state ;; usb2) USB2=$state ;; esac
     USB_WAITED=$((USB_NOW - start)) USB_WAITING=1
     USB_REASON="waiting for $USB_IDLE_S s of USB inactivity"
-    [ "$gate" = open ]
+    [ "$gate" = open ] || [ "$gate" = manual ]
 }

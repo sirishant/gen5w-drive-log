@@ -13,10 +13,10 @@ final class Snapshot {
         return (sampled>=time && port.equals(slot) && !"PAUSED".equals(drive)) ||
                (evSampled>=time && port.equals(evSlot) && !"PAUSED".equals(ev));
     }
-    boolean armed() { return oneOf(drive, "LIVE COPYING RETRY LIVE_BLOCKED"); }
+    boolean armed() { return oneOf(drive, "LIVE COPYING PARK_WAIT RETRY LIVE_BLOCKED"); }
     boolean canEject() {
         return "LIVE".equals(drive) && pending==0 && !"-".equals(slot) &&
-                ("INTERNAL".equals(ev) || ("CURRENT".equals(ev) && slot.equals(evSlot)));
+                ("INTERNAL".equals(ev) || (("CURRENT".equals(ev) || "WAIT".equals(ev)) && slot.equals(evSlot)));
     }
     boolean canExport() { return "WAIT".equals(drive); }
     private static boolean oneOf(String s, String states) {
@@ -63,7 +63,7 @@ final class Snapshot {
         if (f.length != 14 || !"DL1".equals(f[0]) || !f[9].equals(boot) || "-".equals(boot)) return s;
         try {
             long age = now - number(f[1]);
-            if (age < 0 || age > 20 || !oneOf(f[2],"INTERNAL WAIT BLOCKED FULL COPYING RETRY LIVE LIVE_BLOCKED PAUSED STOPPED")
+            if (age < 0 || age > 20 || !oneOf(f[2],"INTERNAL WAIT BLOCKED FULL COPYING PARK_WAIT RETRY LIVE LIVE_BLOCKED PAUSED STOPPED")
                     || !oneOf(f[3],"- usb0 usb1 usb2")) return s;
             s.age = (int)age; s.sampled=now-age;
             s.elapsed=count(f[4]); s.required=count(f[5]); s.pending=count(f[6]);
@@ -91,6 +91,7 @@ final class Snapshot {
             case "WAIT": return "Waiting for USB idle";
             case "LIVE": return "Writing to USB";
             case "LIVE_BLOCKED": return "Saved files blocked";
+            case "PARK_WAIT": return "Waiting for P or ignition off";
             case "COPYING": return "Copying saved files";
             case "RETRY": return "Retry in "+duration(retry);
             case "FULL": return "Low USB space";
@@ -102,11 +103,12 @@ final class Snapshot {
     }
     String driveDetail() {
         switch (drive) {
-            case "INTERNAL": return "Waiting for a log USB";
+            case "INTERNAL": return "Tap Set up USB to enable logging";
+            case "PARK_WAIT":
             case "LIVE_BLOCKED": return "Live USB logging continues";
             case "WAIT": return "Auto-start in "+duration(required-elapsed)+" if idle";
             case "FULL": return "Free at least 300 MB on USB";
-            case "BLOCKED": return "Check USB and the service log";
+            case "BLOCKED": return "Check USB access and the service log";
             case "STOPPED": return "Check head unit storage";
             case "PAUSED": return "Saving new logs internally";
             case "UNKNOWN": return "Check Drive Log in HMG-API";
@@ -127,7 +129,7 @@ final class Snapshot {
     }
     String evDetail() {
         switch (ev) {
-            case "INTERNAL": return "USB folder: egmp-aa-ev-logs";
+            case "INTERNAL": return "Tap Set up USB to enable EV copies";
             case "WAIT": return "Automatic copy pending";
             case "CURRENT": return "Checks for changes every 20 s";
             case "COPYING": return "Checking copied CSV files";

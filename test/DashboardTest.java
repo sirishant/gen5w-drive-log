@@ -7,9 +7,13 @@ class DashboardTest {
         assert Snapshot.lastLine(line,"DL1 ").equals(line);
         assert Snapshot.lastLine("not DL1 test\nno data","DL1 ").isEmpty();
         Snapshot wait=at(line);
+        Snapshot park=at(line.replace("WAIT","PARK_WAIT"));
+        assert park.armed() && !park.canEject() && park.driveDetail().contains("Live USB");
         Snapshot live=at(line.replace("WAIT","LIVE").replace("180 4","180 0"));
         assert live.canEject() && !wait.canEject();
         assert live.mountedSince("usb0",100) && !live.mountedSince("usb0",101) && !live.mountedSince("usb1",99);
+        live.ev="WAIT"; assert live.canEject();
+        live.evSlot="usb1"; assert !live.canEject(); live.evSlot="usb0";
         live.ev="COPYING"; assert !live.canEject();
         live.ev="UNKNOWN"; assert !live.canEject();
         Snapshot.Session session=new Snapshot.Session();

@@ -49,7 +49,12 @@ echo 0 > "$T/gear"
 run USB_IDLE_S=180 SEG_BYTES=9999999
 wait_for 4 'grep -q " WAIT " "$T/svc.log"'
 echo "usb0.11-8:1 140 $(cat /proc/sys/kernel/random/boot_id)" > "$T/data/manual-export"
+wait_for 5 'test -s "$T/data/copy-park"'
+do_eject
+check "pending transfer cannot be ejected" 'grep -q " BUSY$" "$T/result" && [ ! -e "$T/calls" ]'
+echo 1 > "$T/gear"
 wait_for 5 'test -s "$T/data/usb-ready"'
+echo 0 > "$T/gear"
 do_eject
 check "Park required" 'grep -q " PARK$" "$T/result" && [ ! -e "$T/calls" ]'
 echo 1 > "$T/gear"

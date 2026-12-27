@@ -150,6 +150,23 @@ run
 check "no way to check: the system keeps its files" 'wait_for 4 "[ \"\$(grep -c \"NOT moved\" \"$T/usb1/$F/log1/FROM-SYSTEM.txt\" 2>/dev/null)\" = 3 ]" && [ -f "$T/data/pending/b0001/logcat-001.txt" ] && no_loss && ! grep -q "moved from the system" "$T/toasts" 2>/dev/null'
 stop
 
+setup parking
+mkdir "$T/usb0/$F-idle"
+seed b0001
+echo slow > "$T/cpmode"
+run COPY_IN_PARK=1 DRIVE_STATUS=1 SEG_BYTES=1000000
+check "missing gear holds backlog but keeps live capture" 'wait_for 5 "grep -q PARK_WAIT $T/svc.log" && [ -s "$T/data/log-folder" ] && no_loss'
+echo 0 > "$T/gear"
+sleep .6
+check "out of Park leaves all three files internally" '[ "$(ls "$T"/data/pending/b0001/logcat-*.txt | wc -l)" = 3 ] && no_loss'
+echo 1 > "$T/gear"
+check "Park starts a transfer" 'wait_for 5 "grep -q resuming $T/notes"'
+echo 0 > "$T/gear"
+check "leaving Park completes one file then pauses" 'wait_for 5 "[ -f $T/data/copy-park ] && [ ! -f $T/data/pending/b0001/logcat-001.txt ]" && [ -f "$T/data/pending/b0001/logcat-002.txt" ] && no_loss'
+echo 1 > "$T/gear"
+check "return to Park drains the queue with measured sync" 'wait_for 5 "[ ! -d $T/data/pending/b0001 ]" && grep -q "sync backlog uptime" "$T/notes" && no_loss'
+stop
+
 # --- a bad copy: kept on the system; and the must-fail control ---
 setup corrupt
 echo corrupt > "$T/cpmode"

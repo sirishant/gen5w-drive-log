@@ -1,14 +1,14 @@
 {
   "id": "drive-log-creta",
   "name": "Drive log (Creta)",
-  "version": "1.2.10",
+  "version": "1.2.17",
   "hmgapi": ">=2.0.0",
   "authors": [
     "sirishant"
   ],
   "repo": "https://github.com/sirishant/gen5w-drive-log",
   "license": "AGPL-3.0",
-  "description": "View Drive Log and EV copies, idle progress and pending files. Export Drive Log or eject the log USB while parked. Eject requires a compatible EV copier.",
+  "description": "View Drive Log and EV copies, idle progress and pending files. Set up one USB for both loggers, export Drive Log or eject the log USB while parked. Eject requires a compatible EV copier.",
   "system": {
     "model": [
       "SU2IEV"
@@ -52,12 +52,27 @@
       "user": "root",
       "start": "manual",
       "restart": false
+    },
+    {
+      "name": "check-usb",
+      "script": "svc/setup.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
+    },
+    {
+      "name": "setup-usb",
+      "script": "svc/setup.sh",
+      "user": "root",
+      "start": "manual",
+      "restart": false
     }
   ],
   "vehicle": {
     "read": [
       "hv.ready",
-      "gear.park"
+      "gear.park",
+      "ignition"
     ]
   },
   "apps": [

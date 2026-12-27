@@ -8,27 +8,60 @@ ENGINE=$ROOT/drive-log/svc/drive-log.sh FLAV=$PWD/flavour.sh MODJSON=$PWD/mod.js
 . "$ROOT/test/lib.sh"
 camrun() { run CAM_DELAY_S=0.5 CAM_WAIT_S=0.5 CAM_GAP_S=2 TRACES="$T/traces.txt" "$@"; }
 
+# Exercise the real Creta off-state fallback independently from hv.ready.
+setup offcopy
+mkdir "$T/usb0/$F-idle"
+seed b0001
+echo 0 > "$T/ign"
+echo 1 > "$T/bcm"
+echo slow > "$T/cpmode"
+run SEG_BYTES=1000000
+check "not READY with ignition on does not allow transfer" 'wait_for 5 "grep -q PARK_WAIT $T/svc.log" && no_loss'
+echo - > "$T/bcm"
+sleep .5
+check "unknown ignition does not mean off" '[ -f "$T/data/pending/b0001/logcat-001.txt" ]'
+echo 0 > "$T/bcm"
+check "ignition off resumes despite missing gear" 'wait_for 5 "grep -q \"ignition off confirmed\" $T/notes"'
+echo 1 > "$T/bcm"
+check "ignition on again pauses before next file" 'wait_for 5 "[ -f $T/data/copy-park ] && [ ! -f $T/data/pending/b0001/logcat-001.txt ]" && [ -f "$T/data/pending/b0001/logcat-002.txt" ] && no_loss'
+echo 0 > "$T/gear"
+echo 0 > "$T/bcm"
+check "ignition off without Park drains pending files" 'wait_for 5 "[ ! -d $T/data/pending/b0001 ]" && no_loss'
+stop
+
 # --- the tags ---
+setup streaming
+mkdir "$T/usb1/$F"
+echo 1 > "$T/ign"
+echo "#!/bin/sh
+echo sync >> $T/global-sync" > "$T/bin/sync"
+run SEG_BYTES=1000000
+check "streaming starts" 'wait_for 3 "[ -s $T/usb1/$F/log1/logcat-001.txt ]"'
+sleep 1
+check "five polls of live USB capture need no global sync" '[ ! -e "$T/global-sync" ] && kill -0 "$P"'
+stop
+
 setup tags
 mkdir "$T/usb1/$F"
 echo 1 > "$T/ign"
 run
 check "a log on the drive's $F folder" 'wait_for 3 "[ -s \"$T/usb1/$F/log1/logcat-001.txt\" ]"'
-check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.10 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
+check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.17 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
 A=$T/logcat.args
+check "relay descriptor summaries enabled" 'grep -qw "EvRelay:I" "$A"'
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$A"'
 check "tags of finished investigations gone" '! grep -q "MicomAudioService:D\|EngineSound:\|EngineSound.service" "$A"'
-check "the rear camera's tags, SplitScreen/ModeManagerService/MicomAudioService at info" 'grep -q "AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:I ModeManagerService:I MicomAudioService:I" "$A"'
+check "the rear camera's tags, SplitScreen and MicomAudioService at warning, ModeManagerService at info" 'grep -q "AvmMode:D RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D SplitScreen:W ModeManagerService:I MicomAudioService:W" "$A"'
 check "no chatty debug SplitScreen/ModeManagerService" '! grep -q "SplitScreen:[DV]\|ModeManagerService:[DV]" "$A"'
 check "ccNC 2.0.3, start-up screen, EQ and Engine Sound underrun tags" 'grep -q "ccncSctl:V.*ccncStartup:V.*ConsentScreen:V.*EQEngineApp:I.*EQECPW:I.*EngineSound.audio:I" "$A"'
 check "the Bluetooth manager, GC, frames, process and USM tags" 'grep -q "BTCMService:I" "$A" && grep -q "dalvikvm:D" "$A" && grep -q "Choreographer:I" "$A" && grep -q "ActivityManager:I" "$A" && ! grep -q "ActivityManager:W" "$A" && grep -q "USMService:V" "$A"'
 check "ccNC's tags" '_ok=1; for t in ccncClimate ccncCal ccncBcm ccncUsm ccNCHome ccncSetup ccncVeh ccncEv ccncSplit ccncVol; do grep -q "$t:V" "$A" || _ok=0; done; [ $_ok = 1 ]'
-check "the cluster's tags while READY" 'grep -q "MicomD:D NAVDUMP:D ClusterService:D NavigationCluster:V" "$A"'
-check "everything else silent, last" 'grep -q "MicomAudioService:I \*:S\$" "$A"'
+check "the cluster's tags while READY" 'grep -q "MicomD:W NAVDUMP:D ClusterService:W NavigationCluster:V" "$A"'
+check "everything else silent, last" 'grep -q "MicomAudioService:W \*:S\$" "$A"'
 echo 0 > "$T/ign"
 check "car off for QUIET_AFTER_S: no cluster tags" 'wait_for 6 "grep -q \"quiet: the ignition is off\" \"$T/notes\"" && wait_for 4 "lastargs | grep -v -q MicomD"'
 last=$(lastargs)
-check "quiet: none of the cluster's, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V.*BTCMService:I.*ccncVol:V.*EQEngineApp:I.*EngineSound.audio:I.*ASD_RUNTIME:I.*RearCamera-JNI:D.*MicomAudioService:I \*:S"'
+check "quiet: none of the cluster's, the others kept" '! echo "$last" | grep -q "MicomD\|ClusterService\|NavigationCluster\|NAVDUMP" && echo "$last" | grep -q "HMG-API:V.*DATCService:D.*CarPlayEV:V.*BTCMService:I.*ccncVol:V.*EQEngineApp:I.*EngineSound.audio:I.*ASD_RUNTIME:I.*RearCamera-JNI:D.*MicomAudioService:W \*:S"'
 check "quiet: no rear camera button status or modelled engine, the camera's other tags kept" '! echo "$last" | grep -q "AvmMode\|ASD_CRETA" && echo "$last" | grep -q "RearCamera-JNI:D TCC_RearCamera_HAL:D TCC_OMX_DEC:D"'
 check "upstream mods' tags and the body module's kept while quiet" 'echo "$last" | grep -q "RoadLearn:V.*BatteryWatchdog:V BCMService:D ButtonMapper:V"'
 check "N ASS's other tags kept while quiet" 'echo "$last" | grep -q "EngineSound.veh:I ASD_RUNTIME:I ASD_WAKE:I ASD_PACK_VERIFY:I"'
@@ -41,10 +74,10 @@ ON='11-04 09:10:00.000   698   775 D DATCService: onRearViewStatusChanged : true
 camapp() {
     echo "----- earlier ANR dump -----" > "$T/traces.txt"
     # (python: a shell started with & ignores SIGQUIT and can't trap it)
-    python3 -c 'import signal,sys,time
+    python3 -c 'import os,signal,sys,time
 t,q=sys.argv[1],sys.argv[2]
 def h(s,f):
-    open(t,"a").write("----- pid stacks -----\n  at android.hardware.Camera.release(Native Method)\n")
+    open(t,"a").write(f"----- pid {os.getpid()} at test -----\nCmd line: com.hkmc.system.app.rearcamera\n  at android.hardware.Camera.release(Native Method)\n----- end {os.getpid()} -----\n")
     open(q,"a").write("q\n")
 signal.signal(signal.SIGQUIT,h)
 while True: time.sleep(0.05)' "$T/traces.txt" "$T/quits" &
@@ -95,4 +128,57 @@ sleep 1.5
 check "camera: at most CAM_MAX a start" '[ "$(grep -c q "$T/quits")" = 2 ]'
 stop; kill $CAMPID 2>/dev/null || true
 
+setup holds
+cat > "$T/bin/dumpsys" <<'DUMP'
+#!/bin/sh
+[ "$1" = input ] || exit 1
+echo '  FocusedWindow: name=com.hkmc.system.app.rearcamera private'
+echo '  FocusedApplication: name=com.google.android.projection.sink private'
+echo '  DispatchFrozen: false'
+echo '  PendingEvent: KeyEvent(keyCode=private)'
+echo '  InboundQueue: 2 entries'
+echo '  WaitQueue: <empty>'
+echo '  WaitQueue: 1 entry'
+echo '  secret private'
+DUMP
+chmod +x "$T/bin/dumpsys"
+mkdir -p "$T/usb1/$F" "$T/fake/168/task/1463" "$T/fake/168/task/999"
+echo Binder > "$T/fake/168/task/1463/comm"
+echo pipe_read > "$T/fake/168/task/1463/wchan"
+echo Worker > "$T/fake/168/task/999/comm"
+echo poll > "$T/fake/168/task/999/wchan"
+echo '#!/bin/sh
+echo "[ 12.34] direct_display_if_start private"
+echo "[ 12.35] other"
+echo "[ 12.36] direct_display_if_stop"' > "$T/bin/dmesg"
+chmod +x "$T/bin/dmesg"
+HAL='12-20 11:23:29.690   168  1463 D TCC_RearCamera_HAL: disableMsgType = 4112'
+JNI='12-20 11:23:37.350  1336  1336 D RearCamera-JNI:  release camera'
+camrun CAM_PROC="$T/fake" CAM_SAMPLE_S=0.3
+D=$T/usb1/$F/log1
+wait_for 4 "[ -s $T/side.args ] && [ -s $D/logcat-001.txt ]"
+sleep 0.5
+check "button and input tags enabled" 'grep -q "ModeKeyDispatcher:V.*InputDispatcher:I.*ccncVoiceKey:I" "$T/logcat.args" && grep -q "ccncVoice:I AudioService:D" "$T/side.args"'
+cat > "$T/side-emit" <<'LINES'
+12-20 11:07:21.420  4526  4526 I ccncVoice: voice blocked: rear camera
+12-20 11:07:21.430  4526  4526 I ccncVoice: heard again: private
+12-20 11:07:22.260   696   784 I MediaFocusControl: requestAudioFocus dev.ccnc.voice.preview private
+12-20 11:07:22.280   696   784 D AudioService: dispatchMediaKeyEvent KeyEvent { keyCode=KEYCODE_MEDIA_PLAY_PAUSE, private }
+12-20 11:07:22.300   696   784 D AudioService: abandonAudioFocus dev.ccnc.voice.preview private
+LINES
+check "voice block and focus timing" 'wait_for 3 "grep -q focus_abandon $T/notes" && grep -q "11:07:22.260 focus_request voice" "$T/notes" && grep -q "voice_camera_block voice" "$T/notes"'
+check "only labelled context, no speech or focus details" 'grep -q "toggle other" "$T/notes" && ! grep -q private "$T/notes" && [ "$(grep -c button-context "$T/notes")" = 4 ]'
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "$HAL"; echo "$JNI"; done > "$T/side-emit"
+sleep 0.5
+echo "$HAL" > "$T/side-emit"
+sleep 0.1
+echo "$ON" > "$T/side-emit"
+sleep 1
+check "fast stop and reentry both cancel" '[ -z "$(ls "$D"/camera-hold-* 2>/dev/null)" ]'
+echo "$HAL" > "$T/side-emit"
+check "slow stop captures both samples" 'wait_for 4 "grep -q sample=2 $D/camera-hold-14.txt"'
+check "caller and peer wait channels" 'grep -q "caller tid=1463 name=Binder wait=pipe_read" "$D/camera-hold-14.txt" && grep -q "peer tid=999 name=Worker wait=poll" "$D/camera-hold-14.txt"'
+check "only allowlisted kernel markers" 'grep -q direct_display_if_start "$D/camera-hold-14.txt" && grep -q direct_display_if_stop "$D/camera-hold-14.txt" && ! grep -q "private\|other" "$D/camera-hold-14.txt"'
+check "input focus and queue without raw titles and keys" 'grep -q "FocusedWindow: camera" "$D/camera-hold-14.txt" && grep -q "FocusedApplication: aa" "$D/camera-hold-14.txt" && grep -q "pending=key" "$D/camera-hold-14.txt" && grep -q "InboundQueue: 2" "$D/camera-hold-14.txt" && ! grep -q private "$D/camera-hold-14.txt"'
+stop
 finish
