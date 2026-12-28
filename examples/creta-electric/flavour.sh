@@ -5,7 +5,7 @@
 # looking into the same things; use it as a source of tags, and of a flavour_start that does more
 # than log. Copy what you need into your own flavour (AGENTS.md).
 
-VERSION=1.2.17
+VERSION=1.2.20
 DRIVE_STATUS=1
 COPY_IN_PARK=1
 # Use normal kernel writeback for streaming. Explicit sync remains mandatory for transfer and eject.
@@ -52,8 +52,8 @@ TRACES=${TRACES:-/data/anr/traces.txt}
 # CAM_GAP_S apart. Older buffered lines are skipped: the watch logs a marker first and acts only on lines after it.
 cam_snap() {   # $1: the camera-off line's date and time, $2: its number
     sleep "$CAM_DELAY_S"
-    [ -f "$W/cam-off" ] || { note "camera stack $2: the camera is on again, not asked"; return 0; }
-    mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null || return 0
+    [ -f "$W/cam-off" ] || return 0
+    mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null || { note "camera stack $2: writer busy"; return 0; }
     if [ -s "$W/log-folder" ]; then cam_write "$@"; fi
     rmdir "$W/cam-writing-$STATUS_BOOT"
 }
@@ -69,7 +69,7 @@ cam_write() {
     done < "$W/ps.txt"
     case "$_cp" in ''|*[!0-9]*) note "camera stack $2: $CAM_PKG isn't running"; return 0 ;; esac
     _s0=$(size_of "$TRACES"); [ -n "$_s0" ] || _s0=0
-    [ -f "$W/cam-off" ] || { note "camera stack $2: the camera is on again, not asked"; return 0; }
+    [ -f "$W/cam-off" ] || return 0
     kill -3 "$_cp" 2>/dev/null || { note "camera stack $2: the signal was refused"; return 0; }
     sleep "$CAM_WAIT_S"
     _s1=$(size_of "$TRACES"); [ -n "$_s1" ] || _s1=0
@@ -232,20 +232,32 @@ cam_hold() {
         } >> "$_tmp"
     done
     if [ -s "$_tmp" ]; then
-        # The existing eject interlock is also used by the app stack writer.
-        for _try in 1 2 3 4 5 6; do
-            if mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null; then
-                _dest=$5/camera-hold-$1.txt
-                if read -r _where < "$W/log-folder" && [ "$_where" = "$5" ] && [ ! -e "$_dest" ]; then
-                    cp "$_tmp" "$_dest" && same "$_tmp" "$_dest" || note "camera hold $1: incomplete copy"
-                fi
-                rmdir "$W/cam-writing-$STATUS_BOOT"
-                break
-            fi
-            sleep 1
-        done
+        cam_save_hold "$1" "$5" "$_tmp"
         rm -f "$_tmp"
     fi
+}
+
+# The stack worker can keep the eject interlock through a slow preview stop.
+# Wait only in this background worker, without holding the interlock. A release
+# ends sampling, but the samples already collected are still worth saving.
+cam_save_hold() {
+    _tries=12
+    while ! mkdir "$W/cam-writing-$STATUS_BOOT" 2>/dev/null; do
+        [ -s "$W/log-folder" ] && read -r _where < "$W/log-folder" && [ "$_where" = "$2" ] || return 0
+        [ "$_tries" -gt 0 ] || { note "camera hold $1: writer busy, sample skipped"; return 0; }
+        _tries=$((_tries - 1))
+        sleep 1
+    done
+    # Recheck the session under the lock before touching the USB.
+    if [ -s "$W/log-folder" ] && read -r _where < "$W/log-folder" && [ "$_where" = "$2" ]; then
+        _dest=$2/camera-hold-$1.txt
+        if [ -e "$_dest" ]; then
+            note "camera hold $1: keeping existing sample"
+        else
+            cp "$3" "$_dest" && same "$3" "$_dest" || note "camera hold $1: incomplete copy"
+        fi
+    fi
+    rmdir "$W/cam-writing-$STATUS_BOOT"
 }
 
 # A concurrent ANR can replace the trace file. Publish only a complete target section.
@@ -268,6 +280,88 @@ cam_extract() {
     return 1
 }
 
+# Observe only the three numeric SVM configuration records. The first read may
+# predate the watcher marker. Never feed service text into the camera triggers.
+cam_spec() {
+    case "$1" in
+        "SvmTyp3Value:::data.. = "*,\ value\ =\ *) _kind=frame; _value=${1##* = } ;;
+        "onEventSvmTyp3::data = "*) _kind=event; _value=${1#* = } ;;
+        "isSupportChildrenSchoolVehicleSpec SvmTyp3 Value(bit3) = "*) _kind=query; _value=${1#* = } ;;
+        *) return 0 ;;
+    esac
+    case "$_value" in
+        0|[1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]|-[1-9]|-[1-9][0-9]|-1[01][0-9]|-12[0-8]) ;;
+        *) return 0 ;;
+    esac
+    case "$_d $_t" in
+        [0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]) ;;
+        *) return 0 ;;
+    esac
+    log -t HMG-API "[$ID] camera-spec $_d $_t $_kind $_value" >/dev/null 2>&1
+    _specs=$((_specs + 1))
+}
+
+# The EQ port publishes a 4 KiB status file once per second on stream changes.
+# Wait off the watch loop for the final write counters. Do not read audio, the
+# control file, the live meter or the microphone entries. A missing file or
+# sample is inconclusive. A recent stream can belong to an adjacent prompt.
+prompt_outputs() {
+    local file bytes row found=0 pid_ok= count=0
+    sleep "${PROMPT_WAIT_S:-2}"
+    file=${PROMPT_DIR:-/data/hmgapi/mods/eq-engine/var/cpw}/status.$1
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+        bytes=$(size_of "$file")
+        if [ -n "$bytes" ] && [ "$bytes" -le 4096 ]; then
+            # Only numeric fields in the known status format may reach logcat.
+            grep -E '^(pid=[0-9]+|eq_buffers=[0-9]+|s[0-9]+=card=[0-9]+ device=[0-9]+ dir=out rate=[0-9]+ ch=[0-9]+ fmt=s(8|16|24|32) period=[0-9]+x[0-9]+ state=(open|closed) calls=[0-9]+ idle_s=(-1|[0-5])( fps=[0-9]+ errs=[0-9]+( peak_db=-?[0-9]+[.][0-9])?)?)$' "$file" 2>/dev/null | {
+                while read -r row; do
+                    case "$row" in
+                        "pid=$1") pid_ok=1; continue ;;
+                        pid=*) break ;;
+                    esac
+                    [ -n "$pid_ok" ] && [ "${#row}" -le 220 ] || continue
+                    case "$row" in s*) found=1 ;; esac
+                    log -t HMG-API "[$ID] cp-prompt $2 $3 $row" >/dev/null 2>&1
+                    count=$((count+1))
+                    [ "$count" -lt 6 ] || break
+                done
+                [ "$found" = 1 ]
+            } && return 0
+        fi
+    fi
+    log -t HMG-API "[$ID] cp-prompt $2 $3 output=unavailable" >/dev/null 2>&1
+}
+
+# The existing ccNC volume poll has no stream number in the service log.
+# Keep its numeric readings as timed observations only. No added audio calls.
+prompt_event() {
+    local level
+    case "$_g $_r" in
+        "CarPlay_: [ DipoService ] --< StartAudio : NaviSound - DIPOALT")
+            _cp_pid=
+            [ "$_cp_count" -lt 32 ] || return 0
+            case "$_p" in ''|*[!0-9]*|0*) return 0 ;; esac
+            [ "${#_p}" -le 7 ] || return 0
+            _cp_pid=$_p _cp_count=$((_cp_count+1)) _cp_reads=0
+            log -t HMG-API "[$ID] cp-prompt $_cp_count $_t start prior=${_cp_level:-unknown}" >/dev/null 2>&1 ;;
+        "CarPlay_: [ DipoService ] onAudioStreamStop() audioStream: Alt,"*)
+            [ -n "$_cp_pid" ] && [ "$_cp_pid" = "$_p" ] || return 0
+            prompt_outputs "$_cp_pid" "$_cp_count" "$_t" </dev/null &
+            _cp_pid= ;;
+        "CarPlay_: [ DipoService ] --< StartAudio : NaviSound - DIPOALT failed"|"CarPlay_: [ DipoService ] --< StartAudio : AltSound -"*)
+            if [ "$_cp_pid" = "$_p" ]; then _cp_pid=; fi ;;
+        "MicomAudioService: getStreamVolume() : vol : "*)
+            level=${_r##* : }
+            case "$level" in -1|[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;; *) return 0 ;; esac
+            _cp_level=$level
+            [ -n "$_cp_pid" ] && [ "$_cp_reads" -lt 16 ] || return 0
+            _cp_reads=$((_cp_reads+1))
+            case "$_cp_reads" in 2|6|16)
+                log -t HMG-API "[$ID] cp-prompt $_cp_count $_t read=$_cp_reads vol=$level" >/dev/null 2>&1 ;;
+            esac ;;
+    esac
+}
+
 cam_watch() {
     _seq=0
     note "capture: buttons-v2 and camera waits enabled"
@@ -275,21 +369,34 @@ cam_watch() {
         read -r _u0 _x < /proc/uptime
         _tok="camera watch $$ $_u0"
         log -t HMG-API "[$ID] $_tok" >/dev/null 2>&1
-        logcat -v threadtime -s HMG-API:I DATCService:D TCC_RearCamera_HAL:D RearCamera-JNI:D ccncVoice:I AudioService:D MediaFocusControl:I AudioFocus:I MediaButtonReceiver:I 2>/dev/null | {
-            _events=0 _seen= _k=0 _last=-100000 _holds=0
+        logcat -v threadtime -s HMG-API:I DATCService:D TCC_RearCamera_HAL:D RearCamera-JNI:D ccncVoice:I AudioService:D MediaFocusControl:I AudioFocus:I MediaButtonReceiver:I PgsService:D CarPlay_:I MicomAudioService:I 2>/dev/null | {
+            _events=0 _seen= _k=0 _last=-100000 _holds=0 _specs=0
+            _cp_count=0 _cp_pid= _cp_level= _cp_reads=0
             rm -f "$W/cam-stop"
             while read -r _d _t _p _i _v _g _r; do
+                if [ "$_g" = PgsService: ]; then
+                    if [ "$_specs" -lt 64 ]; then cam_spec "$_r"; fi
+                    continue
+                fi
                 if [ -z "$_seen" ]; then
                     case "$_r" in *"$_tok"*) _seen=1 ;; esac
                     continue
                 fi
                 case "$_g" in
+                    CarPlay_:|MicomAudioService:)
+                        case "$_t" in [0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]) prompt_event ;; esac
+                        continue ;;
                     ccncVoice:|AudioService:|MediaFocusControl:|AudioFocus:|MediaButtonReceiver:)
                         if [ "$_events" -lt 512 ]; then button_context "$_g" "$_r"; fi
                         continue ;;
                 esac
                 case "$_g $_r" in
-                    "RearCamera-JNI: release camera"*) rm -f "$W/cam-stop" ;;
+                    "RearCamera-JNI: release camera"*)
+                        rm -f "$W/cam-stop"
+                        # A main-thread release already passed stopPreview.
+                        # Ignore unrelated worker-thread releases for the app stack.
+                        if [ "$_p" = "$_i" ]; then rm -f "$W/cam-off"; fi
+                        ;;
                     "TCC_RearCamera_HAL: disableMsgType = 4112")
                         rm -f "$W/cam-stop"
                         case $_p:$_i in *[!0-9:]*|:*|*:) continue ;; esac

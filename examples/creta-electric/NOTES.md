@@ -1,6 +1,6 @@
 # Creta Electric flavour: what it logged and why
 
-**Private daily build 1.2.17** keeps warnings and errors for MicomD, MicomAudioService,
+**Private daily build 1.2.20** keeps warnings and errors for MicomD, MicomAudioService,
 ClusterService and SplitScreen while the corresponding tags are active. The historical
 diagnostic levels below describe the detailed profile. Android Auto touch and navigation
 events, camera diagnostics, the ignition quiet period and verified log transfers are retained.
@@ -55,9 +55,8 @@ Dropped after their question was answered: `MicomAudioService:D`, `EngineSound` 
 
 After the rear camera went off with Android Auto on screen, the camera app's main thread stalled
 for 1 to 11 s and its window stayed on top. The log showed the stall but not where the thread
-was waiting. So `flavour_start` runs `cam_watch`, a second `logcat` that follows only `HMG-API`
-and `DATCService`. When `onRearViewStatusChanged : false` appears, it waits `CAM_DELAY_S`, checks
-the camera is still off, and sends the camera app `SIGQUIT`. Dalvik answers that by appending
+was waiting. So `flavour_start` runs `cam_watch`, a second `logcat` that observes camera, climate and button events. When `onRearViewStatusChanged : false` appears, it waits `CAM_DELAY_S`, checks
+the camera is still off, and skips the request if the main thread has already reported release. For a pending close it asks the camera app for stacks using `SIGQUIT`. Dalvik answers that by appending
 every thread's stack to `/data/anr/traces.txt` and carrying on, which is what Android itself does
 for an ANR. The new part of that file is copied into the drive log folder as
 `camera-stack-NN.txt`. It runs only while logging to a drive, at most `CAM_MAX` times a start and
@@ -174,3 +173,21 @@ USB sync and 15-second internal sync. Files are still flushed before verifying
 backlog transfers, closing the session and ejecting. Use Eject USB. Abrupt power
 loss or unplugging can lose recent data. Camera release can still wait on writeback
 from the kernel, the camera or other processes.
+
+
+## Background camera diagnostics
+
+From 1.2.18, a main-thread JNI release cancels the pending stack request. During a longer close, the service wait samples may finish before the app stack collector frees the eject interlock. Only the background worker waits, for up to twelve one-second sleeps. It rechecks the active log folder under the interlock and never overwrites a previous sample. If the writer stays busy, a note records the skip.
+
+In 1.2.19, the same watcher records up to 64 numeric SVM configuration messages per listener session. Search the main log for `camera-spec`. Each entry carries the original date and time, a source (`frame`, `event`, or `query`) and a decimal value. Startup messages that precede the watcher marker are eligible only for this observation. Ignore duplicate timestamps with the same source and value if the watcher restarts. Missing records are inconclusive. The camera app may retain the first positive reading. The watcher does not configure the vehicle or change camera controls.
+
+
+## CarPlay navigation audio
+
+The 1.2.20 watcher observes the first 32 DiPO navigation starts per listener session after the marker. Search for `cp-prompt`. The ordinary drive log keeps its daily filters. The side reader accepts CarPlay and MicomAudioService at info level, which adds some unmeasured processing load.
+
+For each start it reports the last volume read and readings 2, 6 and 16 during the prompt, if seen. These are existing service reads with no stream identifier. They need correlation with `ccncVol`, a physical volume step and stream 13. A value of -1 is unknown. The last value may be stale. A new prompt replaces a missing stop. A failed start cancels the status sample.
+
+Two seconds after a matching Alt stop a background reader checks the installed EQ port's existing status for the same process. It retains up to six strictly formatted numeric records including EQ buffers and recent output entries. A stream with idle_s=-1 has no recorded writes. Match the stream number across samples, the device, open/closed state and time before attributing any output to a particular prompt. Adjacent prompts can overlap the sampling window, and the EQ engine reports a completed window only when available. Music may continue throughout. The reader skips microphone entries, audio content, control files and names. No status file, no usable record or an inaccessible file gives output=unavailable. This is never a report of silent output.
+
+No new audio calls or vehicle writes. A nonzero peak and successful writes would show signal at the software output before amplification. Neither establishes audible speech in the vehicle.

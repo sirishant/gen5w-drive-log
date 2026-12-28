@@ -46,7 +46,7 @@ mkdir "$T/usb1/$F"
 echo 1 > "$T/ign"
 run
 check "a log on the drive's $F folder" 'wait_for 3 "[ -s \"$T/usb1/$F/log1/logcat-001.txt\" ]"'
-check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.17 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
+check "info.txt names the Creta flavour and the engine" 'grep -q "^drive-log-creta 1.2.20 (drive-log engine " "$T/usb1/$F/log1/info.txt"'
 A=$T/logcat.args
 check "relay descriptor summaries enabled" 'grep -qw "EvRelay:I" "$A"'
 check "EV live data tag recorded" 'grep -q "EvLiveData:V" "$A"'
@@ -86,11 +86,25 @@ while True: time.sleep(0.05)' "$T/traces.txt" "$T/quits" &
 setup camera
 mkdir "$T/usb1/$F"
 echo "$OFF" > "$T/side-old"
+echo '01-01 15:00:10.110  700  801 D PgsService: SvmTyp3Value:::data.. = 3, value = 3' >> "$T/side-old"
 camapp
 camrun
 check "camera: the watch has its own logcat, the log still one" 'wait_for 3 "[ -s \"$T/side.args\" ]" && grep -q -- "-s HMG-API:I DATCService:D" "$T/side.args" && wait_for 3 "[ \"\$(logcats)\" = 1 ]"'
 sleep 1.5
 check "camera: a camera-off from before the watch started: nothing asked" '[ ! -f "$T/quits" ] && [ -z "$(ls "$T"/usb1/$F/log*/camera-stack-* 2>/dev/null)" ]'
+check "capture a buffered SVM reading without enabling unfiltered service logging" 'grep -q "PgsService:D" "$T/side.args" && ! grep -q PgsService "$T/logcat.args" && grep -q "camera-spec 01-01 15:00:10.110 frame 3$" "$T/notes"'
+cat > "$T/side-emit" <<'LINES'
+12-20 11:07:21.420  700  801 D PgsService: onEventSvmTyp3::data = -1
+12-20 11:07:21.430  700  801 D PgsService: isSupportChildrenSchoolVehicleSpec SvmTyp3 Value(bit3) = 255
+12-20 11:07:21.440  700  801 D PgsService: OTHER private onRearViewStatusChanged : false
+12-20 11:07:21.450  700  801 D PgsService: onEventSvmTyp3::data = 3 private
+12-20 11:07:21.460  700  801 D PgsService: onEventSvmTyp3::data = 256
+12-20 11:07:21.470  700  801 D PgsService: onEventSvmTyp3::data = -129
+private 11:07:21.480  700  801 D PgsService: onEventSvmTyp3::data = 3
+LINES
+check "only signed event and unsigned query retained" 'wait_for 3 "grep -q \"camera-spec .* query 255\" $T/notes" && grep -q "camera-spec .* event -1$" "$T/notes" && ! grep -q private "$T/notes" && [ "$(grep -c camera-spec "$T/notes")" = 3 ]'
+for i in $(seq 1 75); do echo '12-20 11:07:22.001  700  801 D PgsService: onEventSvmTyp3::data = 3'; done > "$T/side-emit"
+check "bounded service output with no camera action" 'wait_for 4 "[ \$(grep -c camera-spec $T/notes) -eq 64 ]" && sleep 0.5 && [ "$(grep -c camera-spec "$T/notes")" = 64 ] && [ ! -e "$T/quits" ]'
 pkill -f "$T/bin/logcat -v threadtime -s HMG-API" 2>/dev/null || true
 check "camera: its logcat ended mid-log, started again, older lines replayed: nothing asked" 'wait_for 5 "[ \$(grep -c . \"$T/side.args\") -ge 2 ]" && sleep 1.5 && [ ! -f "$T/quits" ]'
 echo "$OFF" > "$T/side-emit"
@@ -100,12 +114,18 @@ check "camera off: noted in the log" 'wait_for 4 "grep -q \"camera stack 01: .* 
 sleep 2.2
 printf '%s\n%s\n' "$OFF" "$ON" > "$T/side-emit"
 sleep 2
-check "camera on again within CAM_DELAY_S: not asked" '[ "$(grep -c q "$T/quits")" = 1 ] && grep -q "camera stack 02: the camera is on again, not asked" "$T/notes"'
+check "camera on again within CAM_DELAY_S: not asked" '[ "$(grep -c q "$T/quits")" = 1 ] && [ ! -f "$T/data/cam-off" ]'
 sleep 2.2
 printf '%s\n' "$OFF" > "$T/side-emit"; sleep 0.3; printf '%s\n' "$OFF" > "$T/side-emit"
 sleep 3
 check "two camera-offs within CAM_GAP_S: asked once" '[ "$(grep -c q "$T/quits")" = 2 ] && [ -f "$T/usb1/$F/log1/camera-stack-03.txt" ] && [ ! -f "$T/usb1/$F/log1/camera-stack-04.txt" ]'
 check "camera app still running after its stacks" 'kill -0 $CAMPID'
+JNI='12-20 11:23:37.350  1336  1336 D RearCamera-JNI:  release camera'
+printf '%s\n%s\n' "$OFF" "$JNI" > "$T/side-emit"
+sleep 2.2
+check "fast main-thread release skips the stack request" '[ "$(grep -c q "$T/quits")" = 2 ] && [ ! -f "$T/data/cam-off" ]'
+printf '%s\n%s\n' "$OFF" "12-20 11:24:37.350  1336  1405 D RearCamera-JNI:  release camera" > "$T/side-emit"
+check "worker-thread release still permits the pending app stack" 'wait_for 4 "[ -s $T/usb1/$F/log1/camera-stack-05.txt ]" && [ "$(grep -c q "$T/quits")" = 3 ]'
 stop; kill $CAMPID 2>/dev/null || true
 
 setup camera-nodrive
@@ -153,7 +173,6 @@ echo "[ 12.35] other"
 echo "[ 12.36] direct_display_if_stop"' > "$T/bin/dmesg"
 chmod +x "$T/bin/dmesg"
 HAL='12-20 11:23:29.690   168  1463 D TCC_RearCamera_HAL: disableMsgType = 4112'
-JNI='12-20 11:23:37.350  1336  1336 D RearCamera-JNI:  release camera'
 camrun CAM_PROC="$T/fake" CAM_SAMPLE_S=0.3
 D=$T/usb1/$F/log1
 wait_for 4 "[ -s $T/side.args ] && [ -s $D/logcat-001.txt ]"
@@ -181,4 +200,47 @@ check "caller and peer wait channels" 'grep -q "caller tid=1463 name=Binder wait
 check "only allowlisted kernel markers" 'grep -q direct_display_if_start "$D/camera-hold-14.txt" && grep -q direct_display_if_stop "$D/camera-hold-14.txt" && ! grep -q "private\|other" "$D/camera-hold-14.txt"'
 check "input focus and queue without raw titles and keys" 'grep -q "FocusedWindow: camera" "$D/camera-hold-14.txt" && grep -q "FocusedApplication: aa" "$D/camera-hold-14.txt" && grep -q "pending=key" "$D/camera-hold-14.txt" && grep -q "InboundQueue: 2" "$D/camera-hold-14.txt" && ! grep -q private "$D/camera-hold-14.txt"'
 stop
+
+# Test the actual side reader, including Android logcat's padding of short tags.
+setup prompts
+start='12-27 15:14:22.320  1309  1309 I CarPlay_: [ DipoService ] --< StartAudio : NaviSound - DIPOALT'
+end='12-27 15:14:29.020  1309  1309 I CarPlay_: [ DipoService ] onAudioStreamStop() audioStream: Alt, mAltSoundStatus = 1'
+poll='12-27 15:14:22.400  720  765 I MicomAudioService: getStreamVolume() : vol :'
+echo "$start" > "$T/side-old"
+cat > "$T/status.1309" <<'STATUS'
+pid=1309
+name=private
+eq_buffers=615
+s1=card=0 device=2 dir=out rate=48000 ch=2 fmt=s16 period=512x4 state=open calls=650 idle_s=0
+s2=card=0 device=1 dir=in rate=16000 ch=1 fmt=s16 period=256x2 state=open calls=6 idle_s=1
+s3=card=0 device=3 dir=out rate=48000 ch=2 fmt=s16 period=512x4 state=closed calls=117 idle_s=2 fps=48001 errs=0 peak_db=-16.5
+s4=card=0 device=3 dir=out rate=48000 ch=2 fmt=s16 period=512x4 state=closed calls=112 idle_s=32
+s5=card=0 device=3 dir=out rate=48000 ch=2 fmt=s16 period=512x4 state=closed calls=117 idle_s=2 private
+STATUS
+camrun PROMPT_DIR="$T" PROMPT_WAIT_S=0.1
+check "observe CarPlay and volume only on the side reader" 'wait_for 4 "[ -s $T/side.args ]" && grep -q "CarPlay_:I MicomAudioService:I" "$T/side.args" && ! grep -q "MicomAudioService:I" "$T/logcat.args"'
+sleep 0.4
+{
+    echo "$poll 15"
+    echo "$start"
+    echo "$poll private"
+    echo "$end" | sed s/1309/1310/g
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do echo "$poll 0"; done
+    echo "$end"
+} > "$T/events"
+mv "$T/events" "$T/side-emit"
+check "only matched prompt stops collect recent output counters" 'wait_for 4 "grep -q peak_db=-16.5 $T/notes" && grep -q "cp-prompt 1 15:14:29.020 eq_buffers=615" "$T/notes" && grep -q "s1=card" "$T/notes"'
+check "prior volume and three polls, no old, input or private records" 'grep -q "cp-prompt 1 15:14:22.320 start prior=15" "$T/notes" && [ "$(grep -c "read=.* vol=0" "$T/notes")" = 3 ] && ! grep -Eq "private|dir=in|s4=|cp-prompt 2" "$T/notes"'
+echo "pid=9999" > "$T/status.1309"
+echo "eq_buffers=999" >> "$T/status.1309"
+{ echo "$start"; echo "$end"; } > "$T/side-emit"
+check "missing matching EQ status is explicit" 'wait_for 4 "grep -q output=unavailable $T/notes" && ! grep -q eq_buffers=999 "$T/notes"'
+{ for i in $(seq 1 32); do echo "$start"; echo "$start failed"; done; echo "$end"; echo "$HAL"; } > "$T/events"
+mv "$T/events" "$T/side-emit"
+check "capture capped at 32 prompts and failed starts never schedule a read" 'wait_for 4 "grep -q \"cp-prompt 32 \" $T/notes" && sleep 0.4 && [ "$(grep -c "start prior=" "$T/notes")" = 32 ] && [ "$(grep -c output=unavailable "$T/notes")" = 1 ]'
+stop
+
+# Simulate seconds without slowing the test or racing a real stack writer.
+setup writer
+check "delayed writer, bounded wait, no overwrite and no writes across eject" '"$MKSH" "$ROOT/test/camera-writer.sh" "$FLAV" "$T"'
 finish

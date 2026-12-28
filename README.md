@@ -1,3 +1,5 @@
+> **[Creta Electric India · 1.2.20](CRETA-260902.md)** · SU2IEV 260902 source snapshot, 28 December 2026. The general project documentation follows.
+
 # gen5w-drive-log
 
 [Creta integration notes](CRETA.md) cover the dashboard, idle export and eject workflow.

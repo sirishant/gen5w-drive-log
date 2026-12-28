@@ -1,3 +1,5 @@
+> Earlier integration notes. See [the current Creta snapshot](CRETA-260902.md) for the active version.
+
 # Drive Log 1.2.17 for Creta Electric India
 
 This branch contains the shared engine and a Creta Electric example for SU2IEV India 260902. Earlier builds ran with HMG-API 2.0. The 1.2.17 profile awaits vehicle testing. The [flavour notes](examples/creta-electric/NOTES.md) describe the dashboard, manual export and USB idle checks. Physical eject reliability still needs vehicle validation.
